@@ -310,9 +310,10 @@ func checkMessenger(t *testing.T, local, other netip.Addr, remote *tuntest.Chann
 				t.Log("Adjust interface", iface.Set())
 			}
 		}
-		if attempt == 4 {
+		if attempt <= 4 {
 			sock.Close()
-			sock, err = net.ListenUDP("udp4", &net.UDPAddr{Port: port, IP: local.AsSlice()})
+			time.Sleep(600 * time.Millisecond)
+			sock, err = net.ListenUDP("udp4", &net.UDPAddr{Port: port})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -320,7 +321,12 @@ func checkMessenger(t *testing.T, local, other netip.Addr, remote *tuntest.Chann
 		}
 
 		before := s.Status().Broadcasts
-		if _, err = sock.WriteToUDP(payload, &net.UDPAddr{IP: net.IPv4bcast, Port: port}); err != nil {
+		dst := net.IPv4bcast
+		if attempt == 4 {
+			ip := local.As4()
+			dst = net.IPv4(ip[0], ip[1], 255, 255)
+		}
+		if _, err = sock.WriteToUDP(payload, &net.UDPAddr{IP: dst, Port: port}); err != nil {
 			t.Fatal(err)
 		}
 		if wait(3*time.Second, func(p []byte) bool {
