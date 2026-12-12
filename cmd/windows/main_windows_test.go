@@ -257,8 +257,8 @@ func checkMessenger(t *testing.T, local, other netip.Addr, remote *tuntest.Chann
 	pseudo = append(pseudo, 0, 6, 0, 20)
 	be.PutUint16(syn[36:], testSum(append(pseudo, syn[20:]...)))
 	remote.Outbound <- syn
-	wait := func(match func([]byte) bool) bool {
-		timeout := time.After(4 * time.Second)
+	wait := func(interval time.Duration, match func([]byte) bool) bool {
+		timeout := time.After(interval)
 		for {
 			select {
 			case p := <-remote.Inbound:
@@ -270,22 +270,30 @@ func checkMessenger(t *testing.T, local, other netip.Addr, remote *tuntest.Chann
 			}
 		}
 	}
-	if !wait(func(p []byte) bool {
+	if !wait(4*time.Second, func(p []byte) bool {
 		return len(p) >= 40 && p[9] == 6 && be.Uint16(p[20:]) == port && p[33]&0x12 == 0x12
 	}) {
 		t.Fatal("TCP listener never sent SYN-ACK")
 	}
 	t.Log("Windows accepted incoming TCP on 45871 by default")
 	listener.Close()
-	if _, err = sock.WriteToUDP(payload, &net.UDPAddr{IP: net.IPv4bcast, Port: port}); err != nil {
-		t.Fatal(err)
+	// Druzhok sends an announcement every three seconds. An adapter can
+	// accept unicast before Windows has enabled limited broadcast on it.
+	// Keep the payload and wildcard socket identical on every attempt.
+	for attempt := 1; attempt <= 3; attempt++ {
+		before := s.Status().Broadcasts
+		if _, err = sock.WriteToUDP(payload, &net.UDPAddr{IP: net.IPv4bcast, Port: port}); err != nil {
+			t.Fatal(err)
+		}
+		if wait(3*time.Second, func(p []byte) bool {
+			return len(p) == 28+len(payload) && p[9] == 17 && be.Uint16(p[22:]) == port && netip.AddrFrom4([4]byte(p[16:])) == other && bytes.Equal(p[28:], payload)
+		}) {
+			t.Logf("Unbound Windows broadcast on 45871 reached the remote peer on attempt %d", attempt)
+			return
+		}
+		t.Logf("No UDP 45871 announcement on attempt %d, all virtual broadcast copies %d -> %d", attempt, before, s.Status().Broadcasts)
 	}
-	if !wait(func(p []byte) bool {
-		return len(p) == 28+len(payload) && p[9] == 17 && be.Uint16(p[22:]) == port && netip.AddrFrom4([4]byte(p[16:])) == other && bytes.Equal(p[28:], payload)
-	}) {
-		t.Fatalf("UDP limited broadcast not delivered, copies %d", s.Status().Broadcasts)
-	}
-	t.Log("Unbound Windows broadcast on 45871 reached the remote peer")
+	t.Fatal("No Windows UDP discovery announcement reached the remote peer")
 }
 
 func testSum(packet []byte) uint16 {
