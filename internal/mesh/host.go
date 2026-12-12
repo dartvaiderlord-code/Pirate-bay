@@ -5,6 +5,7 @@ import (
 	"net/netip"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.zx2c4.com/wireguard/tun"
@@ -32,14 +33,7 @@ func (p probe) marshal(buf []byte, local [4]byte) {
 	buf[0], buf[3], buf[8], buf[9] = 0x45, probeSize, 1, probeProtocol
 	copy(buf[12:16], local[:])
 	copy(buf[16:20], p.peer[:])
-	var sum uint32
-	for i := 0; i < 20; i += 2 {
-		sum += uint32(be.Uint16(buf[i:]))
-	}
-	for sum > 65535 {
-		sum = sum>>16 + sum&65535
-	}
-	be.PutUint16(buf[10:], ^uint16(sum))
+	be.PutUint16(buf[10:], checksum(0, buf[:20]))
 	copy(buf[20:27], probeMagic)
 	if p.reply {
 		buf[27] = 1
@@ -54,12 +48,14 @@ type frame struct {
 }
 type hostTunnel struct {
 	tun.Device
-	ip          [4]byte
-	inject      chan probe
-	received    chan receipt
-	ready, free chan *frame
-	stop        chan struct{}
-	once        sync.Once
+	lan               broadcast
+	requests, replies atomic.Uint64
+	ip                [4]byte
+	inject            chan probe
+	received          chan receipt
+	ready, free       chan *frame
+	stop              chan struct{}
+	once              sync.Once
 }
 
 func newHost(t tun.Device, ip netip.Addr) *hostTunnel {
@@ -103,6 +99,10 @@ func (h *hostTunnel) readOS() {
 }
 func (h *hostTunnel) BatchSize() int { return 1 }
 func (h *hostTunnel) Read(bufs [][]byte, sizes []int, offset int) (int, error) {
+	if len(h.lan.pending) > 0 {
+		sizes[0] = h.lan.next(bufs[0][offset:])
+		return 1, nil
+	}
 	select {
 	case <-h.stop:
 		return 0, os.ErrClosed
@@ -112,7 +112,15 @@ func (h *hostTunnel) Read(bufs [][]byte, sizes []int, offset int) (int, error) {
 		return 1, nil
 	case f := <-h.ready:
 		err := f.err
-		sizes[0] = copy(bufs[0][offset:], f.data[:f.n])
+		pkt := f.data[:f.n]
+		if h.lan.start(pkt, h.ip) {
+			sizes[0] = h.lan.next(bufs[0][offset:])
+		} else {
+			if len(pkt) >= 28 && pkt[0] == 0x45 && pkt[9] == 1 && pkt[20] == 0 && [4]byte(pkt[12:16]) == h.ip {
+				h.replies.Add(1)
+			}
+			sizes[0] = copy(bufs[0][offset:], pkt)
+		}
 		h.free <- f
 		if sizes[0] == 0 {
 			return 0, err
@@ -156,6 +164,10 @@ func (t *hostTunnel) Write(packets [][]byte, offset int) (int, error) {
 	accepted := packets[:0]
 	for _, packet := range packets {
 		if len(packet) >= offset+20 && packet[offset]>>4 == 4 && bytes.Equal(packet[offset+16:offset+20], t.ip[:]) && !t.control(packet[offset:]) {
+			p := packet[offset:]
+			if len(p) >= 28 && p[0] == 0x45 && p[9] == 1 && p[20] == 8 {
+				t.requests.Add(1)
+			}
 			accepted = append(accepted, packet)
 		}
 	}

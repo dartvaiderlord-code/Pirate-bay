@@ -33,6 +33,9 @@ type Peer struct {
 	Checking  bool   `json:"checking"`
 }
 type Status struct {
+	Broadcasts     uint64           `json:"broadcasts"`
+	EchoRequests   uint64           `json:"echoRequests"`
+	EchoReplies    uint64           `json:"echoReplies"`
 	IP             string           `json:"ip"`
 	Port           uint16           `json:"port"`
 	External       []netip.AddrPort `json:"external"`
@@ -41,8 +44,8 @@ type Status struct {
 	Resolved       bool             `json:"resolved"`
 	Signal         string           `json:"signal"`
 	Warning        string           `json:"warning"`
-	Echo           string           `json:"echo"`
-	EchoError      string           `json:"echoError"`
+	Access         string           `json:"access"`
+	AccessError    string           `json:"accessError"`
 	Peers          []Peer           `json:"peers"`
 }
 type member struct {
@@ -97,8 +100,12 @@ func start(r *Room, s Settings, t tun.Device, platform string, tlsConfig *tls.Co
 	if s.Broker == "" {
 		session.status.Signal = "manual"
 	}
-	if _, ok := t.(echoController); ok {
-		session.status.Echo = "off"
+	if _, ok := t.(accessController); ok {
+		mode := s.Access
+		if mode == "" {
+			mode = "full"
+		}
+		session.SetAccess(mode)
 	}
 	go session.bus.run(ctx, s.Broker, r.topic, tlsConfig)
 	go session.loop()
@@ -112,29 +119,29 @@ func (s *Session) Close() {
 }
 func (s *Session) Done() <-chan struct{} { return s.wg.Wait() }
 
-type echoController interface{ SetEcho(bool) error }
+type accessController interface{ SetAccess(string) error }
 
-func (s *Session) SetEcho(enable bool) error {
+func (s *Session) SetAccess(mode string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	t, ok := s.host.Device.(echoController)
-	if !ok || s.status.Echo == "busy" {
+	t, ok := s.host.Device.(accessController)
+	if !ok || s.status.Access == "busy" {
 		return errors.New("Изменение правил сейчас недоступно")
 	}
-	old := s.status.Echo
-	s.status.Echo = "busy"
-	s.status.EchoError = ""
+	if mode != "system" && mode != "ping" && mode != "full" {
+		return errors.New("Неизвестный режим доступа")
+	}
+	s.status.Access = "busy"
+	s.status.AccessError = ""
 	go func() {
-		err := t.SetEcho(enable)
+		err := t.SetAccess(mode)
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		if err != nil {
-			s.status.Echo = old
-			s.status.EchoError = "Windows не разрешила изменить правило ICMP. Проверьте права администратора и политику брандмауэра."
-		} else if enable {
-			s.status.Echo = "on"
+			s.status.Access = "error"
+			s.status.AccessError = "Windows не разрешила изменить правило доступа. Проверьте права администратора и политику брандмауэра."
 		} else {
-			s.status.Echo = "off"
+			s.status.Access = mode
 		}
 	}()
 	return nil
@@ -143,6 +150,9 @@ func (s *Session) Status() Status {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	out := s.status
+	out.Broadcasts = s.host.lan.sent.Load()
+	out.EchoRequests = s.host.requests.Load()
+	out.EchoReplies = s.host.replies.Load()
 	out.Peers = make([]Peer, 0, len(s.peers))
 	for _, p := range s.peers {
 		peer := p.Peer
@@ -390,7 +400,12 @@ func (s *Session) confirm(msg receipt) {
 		p.token = [16]byte{}
 		p.RTT = max(1, msg.at.Sub(p.sent).Milliseconds())
 		p.confirmed = msg.at
-		p.Online = true
+		if !p.Online {
+			p.Online = true
+			if s.host != nil {
+				s.updateTargets()
+			}
+		}
 		p.Checking = false
 		return
 	}
@@ -463,4 +478,5 @@ func (s *Session) refresh() {
 			s.probe(p)
 		}
 	}
+	s.updateTargets()
 }

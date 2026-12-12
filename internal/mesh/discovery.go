@@ -15,6 +15,7 @@ import (
 )
 
 type Settings struct {
+	Access    string `json:"access"`
 	Transport string `json:"transport"`
 	Name      string `json:"name"`
 	Broker    string `json:"broker"`
@@ -37,6 +38,11 @@ func validServer(s string) bool {
 	return true
 }
 func (s Settings) Validate() error {
+	switch s.Access {
+	case "", "full", "ping", "system":
+	default:
+		return errors.New("Неизвестный режим доступа")
+	}
 	switch s.Transport {
 	case "", "auto", "standard", "backup":
 	default:

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"github.com/dartvaiderlord-code/Pirate-bay/internal/mesh"
+	"net"
 	"net/netip"
 	"os"
 	"testing"
@@ -25,7 +26,7 @@ func TestWindowsAdapter(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer adapter.Close()
-	id := winipcfg.LUID(adapter.(*echoTunnel).Device.(*tun.NativeTun).LUID())
+	id := winipcfg.LUID(adapter.(*accessTunnel).Device.(*tun.NativeTun).LUID())
 	row, err := id.IPAddress(ip)
 	if err != nil {
 		t.Fatal(err)
@@ -48,7 +49,7 @@ func TestWindowsEcho(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer adapter.Close()
-	rule := adapter.(*echoTunnel)
+	rule := adapter.(*accessTunnel)
 	replies := make(chan bool, 4)
 	go func() {
 		data := make([]byte, 65536)
@@ -76,13 +77,13 @@ func TestWindowsEcho(t *testing.T) {
 	}
 	before := ping()
 	t.Logf("Windows replied before opting in: %t", before)
-	if err = rule.SetEcho(true); err != nil {
+	if err = rule.SetAccess("ping"); err != nil {
 		t.Fatal(err)
 	}
 	if !ping() && !ping() {
 		t.Fatal("no Windows ICMP reply after enabling scoped rule")
 	}
-	if err = rule.SetEcho(false); err != nil {
+	if err = rule.SetAccess("system"); err != nil {
 		t.Fatal(err)
 	}
 	t.Logf("Windows replied after opt out: %t", ping())
@@ -168,21 +169,18 @@ func TestWindowsPingOverBackup(t *testing.T) {
 	if err = b.Import(first); err != nil {
 		t.Fatal(err)
 	}
-	if err = a.SetEcho(true); err != nil {
-		t.Fatal(err)
-	}
 	deadline := time.Now().Add(35 * time.Second)
 	for time.Now().Before(deadline) {
 		st := a.Status()
-		if st.EchoError != "" {
-			t.Fatal(st.EchoError)
+		if st.AccessError != "" {
+			t.Fatal(st.AccessError)
 		}
-		if st.Peers[0].Online && st.Peers[0].Path == "backup" && st.Echo == "on" && b.Status().Peers[0].Online {
+		if st.Peers[0].Online && st.Peers[0].Path == "backup" && st.Access == "full" && b.Status().Peers[0].Online {
 			break
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	if !a.Status().Peers[0].Online || !b.Status().Peers[0].Online || a.Status().Echo != "on" {
+	if !a.Status().Peers[0].Online || !b.Status().Peers[0].Online || a.Status().Access != "full" {
 		t.Fatal("unable to establish the backup link")
 	}
 	request := echoRequest(local.IP, other.IP)
@@ -193,10 +191,103 @@ func TestWindowsPingOverBackup(t *testing.T) {
 		case packet := <-remote.Inbound:
 			if len(packet) == len(request) && packet[9] == 1 && packet[20] == 0 && bytes.Equal(packet[24:], request[24:]) && netip.AddrFrom4([4]byte(packet[12:])) == local.IP {
 				t.Log("Windows Echo Reply received over encrypted backup UDP")
+				if a.Status().EchoRequests == 0 || a.Status().EchoReplies == 0 {
+					t.Fatal("missing ICMP counts")
+				}
+				checkMessenger(t, local.IP, other.IP, remote, a)
+
 				return
 			}
 		case <-timeout:
 			t.Fatal("echo reply timeout over encrypted backup UDP")
 		}
 	}
+}
+
+// Exercise the sockets used by LAN messengers. Both listeners use the same
+// port, like Druzhok, with an IPv4 limited broadcast followed by unicast.
+func checkMessenger(t *testing.T, local, other netip.Addr, remote *tuntest.ChannelTUN, s *mesh.Session) {
+	const port = 45871
+	sock, err := net.ListenUDP("udp4", &net.UDPAddr{Port: port})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sock.Close()
+	payload := []byte(`{"magic":"easy-lan-v1","who":{"id":"test-a","name":"Test"},"reply":false}`)
+	// Test inbound UDP before the local socket has sent any traffic.
+	incoming := make([]byte, 28+len(payload))
+	incoming[0], incoming[3], incoming[8], incoming[9] = 0x45, byte(len(incoming)), 64, 17
+	copy(incoming[12:], other.AsSlice())
+	copy(incoming[16:], local.AsSlice())
+	be := binary.BigEndian
+	be.PutUint16(incoming[10:], testSum(incoming[:20]))
+	be.PutUint16(incoming[20:], port)
+	be.PutUint16(incoming[22:], port)
+	be.PutUint16(incoming[24:], uint16(8+len(payload)))
+	copy(incoming[28:], payload)
+	remote.Outbound <- incoming
+	sock.SetReadDeadline(time.Now().Add(4 * time.Second))
+	buf := make([]byte, 1500)
+	n, addr, err := sock.ReadFromUDPAddrPort(buf)
+	if err != nil || addr.Addr() != other || !bytes.Equal(buf[:n], payload) {
+		t.Fatalf("UDP 45871 receive failed: %v %v", addr, err)
+	}
+	t.Log("Windows accepted incoming UDP on 45871 by default")
+	// The Windows TCP stack must send a SYN-ACK to the remote participant.
+	listener, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: local.AsSlice(), Port: port})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	syn := make([]byte, 40)
+	copy(syn, incoming[:24])
+	syn[3], syn[9], syn[32], syn[33], syn[34] = 40, 6, 0x50, 2, 0x40
+	clear(syn[10:12])
+	be.PutUint16(syn[10:], testSum(syn[:20]))
+	be.PutUint16(syn[20:], 50321)
+	pseudo := append([]byte{}, syn[12:20]...)
+	pseudo = append(pseudo, 0, 6, 0, 20)
+	be.PutUint16(syn[36:], testSum(append(pseudo, syn[20:]...)))
+	remote.Outbound <- syn
+	wait := func(match func([]byte) bool) bool {
+		timeout := time.After(4 * time.Second)
+		for {
+			select {
+			case p := <-remote.Inbound:
+				if match(p) {
+					return true
+				}
+			case <-timeout:
+				return false
+			}
+		}
+	}
+	if !wait(func(p []byte) bool {
+		return len(p) >= 40 && p[9] == 6 && be.Uint16(p[20:]) == port && p[33]&0x12 == 0x12
+	}) {
+		t.Fatal("TCP listener never sent SYN-ACK")
+	}
+	t.Log("Windows accepted incoming TCP on 45871 by default")
+	listener.Close()
+	if _, err = sock.WriteToUDP(payload, &net.UDPAddr{IP: net.IPv4bcast, Port: port}); err != nil {
+		t.Fatal(err)
+	}
+	if !wait(func(p []byte) bool {
+		return len(p) == 28+len(payload) && p[9] == 17 && be.Uint16(p[22:]) == port && netip.AddrFrom4([4]byte(p[16:])) == other && bytes.Equal(p[28:], payload)
+	}) {
+		t.Fatalf("UDP limited broadcast not delivered, copies %d", s.Status().Broadcasts)
+	}
+	t.Log("Unbound Windows broadcast on 45871 reached the remote peer")
+}
+
+func testSum(packet []byte) uint16 {
+	var sum uint32
+	for len(packet) > 1 {
+		sum += uint32(binary.BigEndian.Uint16(packet))
+		packet = packet[2:]
+	}
+	for sum > 65535 {
+		sum = (sum & 65535) + (sum >> 16)
+	}
+	return ^uint16(sum)
 }
