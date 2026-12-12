@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; font-src data: 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'">
+<title>Пиратская бухта</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+<defs>
+<symbol id="logo" viewBox="0 0 128 128">
+ <path d="M61 16v55H24Q53 47 61 16" fill="#60ead3"/><path d="M69 29v42h35Q80 56 69 29" fill="#f5fcff"/>
+ <path d="M69 14l28 7-28 7z" fill="#ffb275"/>
+ <path fill="#60ead3" d="M14 77h100l-15 17c-9-1-16-10-34-4s-20 8-35 5z"/>
+ <path fill="none" stroke-width="6" stroke-linecap="round" stroke="#f5fcff" d="M23 102q22 9 43 0t39 0"/>
+</symbol>
+<symbol id="settings" viewBox="0 0 24 24"><path d="M10 3l.6-1h2.8l1 2.6 2 .9 2.6-1 2 2-1 2.6.9 2L23 12l-.4 2-2.4 1-.9 2 1 2.4-2.1 1.8-2.5-1.2-2 .7-1 2.1h-2.6l-.9-2.6-2-.9-2.5.9-1.8-2.1 1.1-2.4-.8-2L1 12.6V10l2.6-.8 1-2-1-2.4L6 3l2.3 1.2z" transform="translate(1.2 1) scale(.9)"/><circle cx="12" cy="12" r="3.5"/></symbol>
+<symbol id="plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
+<symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+<symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h15m-6-6 6 6-6 6"/></symbol>
+<symbol id="enter" viewBox="0 0 24 24"><path d="M14 4h5q2 0 2 2v12q0 2-2 2h-5M3 12h12m-5-5 5 5-5 5"/></symbol>
+<symbol id="shield" viewBox="0 0 24 24"><path d="M12 2 3.5 6v5q0 7 8.5 11 8.5-4 8.5-11V6zM8 12l3 3 5-6"/></symbol>
+<symbol id="android" viewBox="0 0 24 24"><rect x="5" y="2" width="14" height="20" rx="3"/><path d="M11 18h2"/></symbol>
+<symbol id="windows" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M9 21h6M12 17v4"/></symbol>
+<symbol id="edit" viewBox="0 0 24 24"><path d="m4 15 12-12q1-1 2 0l3 3q1 1 0 2L9 20l-6 1zM14 5l5 5"/></symbol>
+<symbol id="copy" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="3"/><path d="M15 5q0-2-2-2H5q-2 0-2 2v8q0 2 2 2"/></symbol>
+<symbol id="power" viewBox="0 0 24 24"><path d="M12 2v10m6-6a9 9 0 1 1-12 0"/></symbol>
+<symbol id="invite" viewBox="0 0 24 24"><circle cx="9" cy="7" r="4"/><path d="M2 21v-2q0-5 7-5t7 5v2M19 8v6m-3-3h6"/></symbol>
+<symbol id="info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><path d="M12 11v5m0-9v.2"/></symbol>
+<symbol id="layers" viewBox="0 0 24 24"><path d="m2 8 10-5 10 5-10 5zM2 12l10 5 10-5M2 16l10 5 10-5"/></symbol>
+<symbol id="pulse" viewBox="0 0 24 24"><path d="M2 12h5l3-9 4 18 3-9h5"/></symbol>
+<symbol id="trash" viewBox="0 0 24 24"><path d="M4 6h16M6 6l1 15h10l1-15M9 5V3h6v2m-5 5v7m4-7v7"/></symbol>
+</defs>
+</svg>
+<div id="app">
+<header><div class="brand"><svg aria-hidden="true"><use href="#logo"/></svg>Пиратская бухта</div>
+<nav><button class="quiet" id="switch" data-do="networks" hidden><svg class="ic"><use href="#layers"/></svg><span>Мои сети</span></button>
+<button class="square" data-do="settings" aria-label="Настройки" title="Настройки"><svg class="ic"><use href="#settings"/></svg></button></nav></header>
+<main>
+<section id="hero">
+<div class="scene" aria-hidden="true">
+<svg viewBox="0 0 720 500" fill="none" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="xMidYMid slice">
+<defs>
+<linearGradient id="sky" x2="0" y2="1"><stop stop-color="#12283e"/><stop offset=".36" stop-color="#275071"/><stop offset=".59" stop-color="#cf827c"/><stop offset=".72" stop-color="#ffb36d"/></linearGradient>
+<radialGradient id="glow"><stop stop-color="#ffdb8e"/><stop offset=".4" stop-color="#ffa979" stop-opacity=".75"/><stop offset="1" stop-color="#fd9072" stop-opacity="0"/></radialGradient>
+<linearGradient id="sun" x2="0" y2="1"><stop stop-color="#ffefbb"/><stop offset="1" stop-color="#ffb66d"/></linearGradient>
+<linearGradient id="water" x2=".1" y2="1"><stop stop-color="#345169"/><stop offset=".45" stop-color="#16354c"/><stop offset="1" stop-color="#0e2134"/></linearGradient>
+<linearGradient id="sail" x2="1" y2=".4"><stop stop-color="#173248"/><stop offset="1" stop-color="#0b192b"/></linearGradient>
+<linearGradient id="mist"><stop stop-color="#101f31"/><stop offset=".18" stop-color="#101f31" stop-opacity=".91"/><stop offset=".56" stop-color="#101f31" stop-opacity="0"/></linearGradient>
+<g id="pine"><path d="M0 0 -4 13 -2 12 -7 21 -3 20 -9 29 9 29 3 20 7 21 2 12 4 13Z"/><path d="M-1 22h2v11h-2z"/></g>
+<path id="star" d="M0 -4 1 -1 4 0 1 1 0 4 -1 1 -4 0 -1 -1Z"/>
+</defs>
+<path fill="url(#sky)" d="M0 0h720v500H0z"/>
+<circle cx="461" cy="271" r="232" fill="url(#glow)"/>
+<g fill="#d1eeff" opacity=".75" class="stars">
+<use href="#star" x="498" y="65"/><use href="#star" x="297" y="125"/><use href="#star" x="630" y="117"/>
+<circle cx="323" cy="66" r="1.4"/><circle cx="572" cy="113" r="1.1"/><circle cx="417" cy="92" r="1.3"/><circle cx="463" cy="135" r="1"/><circle cx="223" cy="83" r="1.5"/><circle cx="593" cy="46" r="1.2"/><circle cx="652" cy="75" r="1"/><circle cx="379" cy="39" r="1"/><circle cx="355" cy="145" r="1.1"/><circle cx="398" cy="64" r=".8"/><circle cx="259" cy="172" r="1"/>
+</g>
+<circle fill="url(#sun)" cx="462" cy="259" r="92"/>
+<g fill="#ffcaaa" opacity=".45">
+<path d="M261 220q49-9 84-9l43 5 43 3-115 1zM507 245l91-9 92 8zM420 258l-82-5-59 5zM475 265l73-6 22 5z"/>
+<path d="M524 175l54-9 26 5 22-2 64 8zM162 186l78-10 64 12z"/>
+</g>
+<path d="M0 228l126 15 106 17 23-8 35 12 20 14 55 7 64 29 113-26 29-19 28-3 25-13 29 6 36-19 31-2v124H0Z" fill="#73576a" opacity=".67"/>
+<path d="M0 218l181 23 37 24 71 6 32 25 25 4 52 25 98-11 74-16 53-18 42 1 55-22v84H0z" fill="#354459"/>
+<path fill="url(#water)" d="M0 319h720v181H0z"/>
+<g fill="#ffb584" class="ripple">
+<path d="M358 319h235l-81 4 36 4-122 2 46 3-84 2-40-3 75-4zM395 341l166-7-32 6-57 4 39 3-60 2-28-3zM411 354l118-3-42 6-53 1z"/>
+<path opacity=".7" d="M475 363l66-1-31 3zM410 375l60-6 51 4zM473 388l30-6 42 3zM411 396l62-5 24 3zM437 412l59-6 22 4z"/>
+</g>
+<g fill="#172f44">
+<path d="M720 193l-38 24-20 34-31 25-38 4-19 16-15 11-30 9 191 7z"/>
+<use href="#pine" transform="translate(690 175) scale(1.5)"/><use href="#pine" transform="translate(672 205) scale(1.15)"/>
+<use href="#pine" transform="translate(650 231)"/><use href="#pine" transform="translate(660 218) scale(1.14)"/>
+<use href="#pine" transform="translate(638 246) scale(.83)"/><use href="#pine" transform="translate(590 263) scale(.74)"/>
+<use href="#pine" transform="translate(582 268) scale(.7)"/><use href="#pine" transform="translate(621 249)"/>
+</g>
+<g fill="#0d2134">
+<path d="M720 225l-21-3-19 41-25 19-21 17-36 9-21 20-33 5 176 2z"/>
+<use href="#pine" transform="translate(698 175) scale(2.8)"/><use href="#pine" transform="translate(672 229) scale(1.7)"/><use href="#pine" transform="translate(646 267)"/>
+<path d="M0 197l147 10 72 37 27 4 11 18 37 12 10 22 12 2 19 16 28 7H0Z"/>
+<use href="#pine" transform="translate(250 217) scale(1.45)"/><use href="#pine" transform="translate(274 239) scale(1.12)"/>
+<use href="#pine" transform="translate(283 248)"/><use href="#pine" transform="translate(305 280) scale(.8)"/>
+</g>
+<g stroke="#172538" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+<path d="M535 141q11-1 16 5 1-10 12-12M565 155q6 0 9 4 1-6 8-7M514 124q5-2 9 2 1-5 7-7"/>
+</g>
+<g class="ship">
+<g stroke="#0b1727" stroke-linecap="round">
+<path stroke-width="4" d="M417 135v186m54-139v139m-103-138v134"/>
+<path stroke-width="2.6" d="M378 174l75-7m-80 57 84-8m-113-5 47-3m-55 47 47-2m57 3 81-7m-69-34 46-3m-7 102 83-37"/>
+<path d="M330 303q44-61 87-150l53 48 86 85M382 315l35-162 28 152m-86 0 9-101 50-55m0 18 62 141-8-104 58 94M347 302l23-92 25 100m-60-3 9-53 23-61M404 304l13-130 15 137"/>
+</g>
+<path fill="#ff865c" d="M419 137c-23-9-34 8-54 1l9 9-11 6c23 7 31-11 56-1zM472 182q13-7 32-2l-8 4 7 5-31 2z"/>
+<g fill="url(#sail)">
+<path d="M381 177l69-6q-17 16-7 39-38-6-65 8 8-15 3-41z"/>
+<path d="M375 227l80-8q-23 30-8 71-31-11-83 2 22-38 11-65z"/>
+<path d="M347 213l40-2q-16 19-13 36l-40 3q14-12 13-37zM338 257l36-2q6 19-16 40l-36 2q21-19 16-40z"/>
+<path d="M455 218l43-3q-7 16 2 31l-53 5q14-18 8-33zM449 258l65-6q-15 19-5 43-28-9-64-2 14-15 4-35z"/>
+<path d="M496 229q21 33 57 53l-35 9q6-22-4-42z"/>
+</g>
+<path d="M384 229q-1 36-15 57 14-6 26-6-10-21-11-51M392 178q1 21-8 34l23-6z" fill="#294158" opacity=".52"/>
+<path d="M329 296l39 1 4 11 92 2 24-8 57-12-16 21-31 21-135-2-28-17z" fill="#091728"/>
+<path d="M340 307l26 3 10 6 89 2 51-13" stroke="#976555" stroke-width="2"/>
+<path d="M342 302h6m5 1h7m23 18h6m9 0h6m9 0h6m9 0h6m9 0h6m9 0h6" stroke="#ffbf76" stroke-width="3"/>
+</g>
+<path d="M0 344q178 29 245-2t150-12q70 9 125 2 33-5 129 16l-85-5q-49-4-115 4T310 345z" fill="#142b40"/>
+<path d="M291 349l58-5 51 6-54-1zM235 370l95-6 63 8-86-3zM527 353l47-6 87 11-76-4zM554 377l116-12-42 8zM222 410l114-10 75 7-96-1zM322 437l157-7 67 7-69-1z" fill="#397088" opacity=".67"/>
+<path d="M0 386q161-50 306 8t282 2q69-24 132-12v116H0Z" fill="#10263a"/>
+<path d="M0 415q99-38 317 16t403-13v82H0Z" fill="#0b1b2d"/>
+<path d="M365 452q81-6 183-35l48 1-62 11zM501 471l110-19 77 7-71 2z" fill="#21435a" opacity=".62"/>
+<path class="mist" fill="url(#mist)" d="M0 0h720v500H0z"/>
+</svg></div>
+<div id="intro"></div>
+</section>
+<section id="detail"></section>
+</main>
+<footer><button data-do="help"><svg class="ic"><use href="#info"/></svg>Как это работает?</button><span><svg class="ic"><use href="#shield"/></svg>Шифрование WireGuard</span></footer>
+</div>
+<div id="modal" hidden><section role="dialog" aria-modal="true" aria-labelledby="title"></section></div>
+<div id="toast" role="status" hidden></div>
+<script src="app.js"></script>
+</body></html>
