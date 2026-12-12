@@ -16,6 +16,7 @@ let state, selected, lastHero, lastDetail, ticker, hideToast, previousFocus;
 let busy=false, testingIP="";
 const current = () => state.networks.find(n=>n.id===selected);
 const modeNames = {standard:"WireGuard",backup:"Резервный UDP"};
+const accessNames = {busy:"Применяем правило…",full:"Все протоколы IPv4",ping:"Только ping",system:"Правила Windows",error:"Правило не применилось"};
 const signalNames = {ready:"Доступен",connecting:"Подключение…",failed:"Нет связи",manual:"Ручной обмен"};
 
 async function call(op, args={}) {
@@ -94,6 +95,7 @@ function diagnostics(st){
     const ext=st.external||[], backup=st.backupExternal||[];
     const hints=[];
     if(st.warning) hints.push(esc(st.warning));
+    if(st.accessError) hints.push(esc(st.accessError));
     if(st.signal==="failed") hints.push("Сервер знакомства не отвечает. Повторяем подключение. Можно обменяться адресами вручную.");
     if(st.signal==="manual") hints.push("Автопоиск выключен. Обменяйтесь адресами в разделе «Диагностика».");
     if(st.resolved&&state.settings.stun&&!ext.length&&!backup.length&&!state.settings.manual)
@@ -147,6 +149,8 @@ function render(result){
           actionRow(state.active ? button("stop",state.pending?"Отменить":"Отключить","power","secondary"):
             button("connect","Подключиться","power","primary"),button("invite","Пригласить","invite",state.active?"primary":"secondary"));
         detail=st?participants(st):profile();
+        if(!st&&!android&&(!state.settings.access||state.settings.access==="full"))
+            detail+='<p class="hint">При подключении участникам будут доступны службы на виртуальном IP этого ПК. Ограничить доступ можно в настройках.</p>';
     }
     if(hero!==lastHero){$("#intro").innerHTML=`<div>${hero}</div>`;lastHero=hero}
     if(detail!==lastDetail){$("#detail").innerHTML=detail;lastDetail=detail}
@@ -164,7 +168,7 @@ function render(result){
         if(!p)testingIP="";
         else if(!p.checking){
             testingIP="";
-            toast(p.online?`Ответ от ${p.name} · ${p.rtt} мс`:"Нет ответа через туннель");
+            toast(p.online&&!p.checkFailed?`Ответ от ${p.name} · ${p.rtt} мс`:"Нет ответа через туннель");
         }
     }
 }
@@ -179,6 +183,11 @@ function settings(){
         <option value="standard" ${s.transport==="standard"?"selected":""}>Только WireGuard</option>
         <option value="backup" ${s.transport==="backup"?"selected":""}>Только резервный UDP</option></select>
         <small>В режиме «Авто» у каждого участника свой выбор канала. При потере ответа приложение попробует отдельный UDP-порт с дополнительным шифрованием. Для работы резерва обновите оба устройства.</small></label>
+        ${android?"":`<label>Входящие подключения в Windows<select name="access">
+        <option value="full">Все протоколы IPv4</option>
+        <option value="ping" ${s.access==="ping"?"selected":""}>Разрешить только ping</option>
+        <option value="system" ${s.access==="system"?"selected":""}>Оставить правила Windows</option></select>
+        <small>По умолчанию участникам доступны все службы на виртуальном IP этого ПК. Правило действует только на адаптере PirateBay. Остальные правила Windows сохраняются.</small></label>`}
         <label>STUN-серверы<textarea name="stun" rows="3" spellcheck="false" placeholder="stun.example.org:3478">${esc(s.stun)}</textarea>
         <small>До четырёх серверов, каждый с новой строки. Оставьте поле пустым, чтобы отключить STUN.</small></label>
         <label>Сервер знакомства · MQTT с TLS<input name="broker" value="${esc(s.broker)}" placeholder="broker.emqx.io:8883" spellcheck="false">
@@ -192,13 +201,12 @@ function settings(){
 function info(st){
     const line=(k,v)=>`<div class="row"><small>${k}</small><strong>${esc(v)}</strong></div>`;
     const mapping=items=>items?.join(", ")||(state.settings.stun?(st.resolved?"Нет ответа":"Запрос…"):"Выключен");
-    const ping=st.echo?`<div class="box echo">
-        <strong>Входящий ping в Windows</strong>
-        <p>Если задержка видна, но команда ping не получает ответ, разрешите ICMP на компьютере, который проверяете. Правило действует для этой подсети на адаптере PirateBay до отключения.</p>
-        ${st.echo==="busy"?'<small>Применяем правило…</small>':
-          st.echo==="on"?button("echoOff","Убрать разрешение",null,"secondary wide"):
-          button("echoOn","Разрешить входящий ping","shield","secondary wide")}
-        ${st.echoError?`<small class="warn">${esc(st.echoError)}</small>`:""}
+    const access=st.access?`<div class="box access">
+        <strong>Входящие · ${accessNames[st.access]}</strong>
+        <p>${st.access==="full"?"Участникам доступны ping, игры и другие службы на виртуальном IP этого ПК.":"Временное разрешение действует только для участников этой сети на интерфейсе PirateBay."} Настройку для следующих подключений можно изменить после отключения.</p>
+        ${st.access==="busy"?"":st.access==="full"?
+          button("access","Убрать разрешение до отключения",null,"secondary wide","system"):
+          button("access","Разрешить всё до отключения","shield","secondary wide","full")}
         </div>`:"";
     const peers=st.peers.map(p=>`<div class="row probe">
         <div><b>${esc(p.name)}</b><small class="${p.online?"good":"warn"}">${channel(p)}</small>
@@ -206,7 +214,11 @@ function info(st){
         ${p.legacy||!p.path?"":button("check","Проверить","pulse","link",p.ip)}
         </div>`).join("");
     const bytes=n=>n>1048576?(n/1048576).toFixed(1)+" МБ":(n/1024).toFixed(1)+" КБ";
-    return (peers?"<p>Задержка измеряется внутри зашифрованного туннеля независимо от системного ping.</p>"+peers:"")+ping+
+    return (peers?"<p>Задержка измеряется внутри зашифрованного туннеля независимо от системного ping.</p>"+peers:"")+access+
+        "<h3>Локальная сеть</h3>"+
+        line("Ping · запросы / ответы",(st.echoRequests||0)+" / "+(st.echoReplies||0))+
+        line("Копии UDP-объявлений",st.broadcasts||0)+
+        (st.echoRequests>0 && !st.echoReplies?'<p class="hint warn">Запрос дошёл до устройства. Система ещё не ответила. Проверьте правила безопасности и маршрут до виртуального IP отправителя.</p>':"")+
         "<h3>Подключение</h3>"+line("Сервер знакомства",signalNames[st.signal])+
         (st.port?line("WireGuard · порт",st.port+" UDP")+line("Адрес STUN",mapping(st.external)):"")+
         (st.backupPort?line("Резервный порт",st.backupPort+" UDP")+line("Резервный STUN",mapping(st.backupExternal)):"")+
@@ -222,7 +234,7 @@ async function action(op,id){
     case "defaults":{
         const f=$("#modal form").elements;
         f.stun.value="stun.cloudflare.com:3478\nstun.l.google.com:19302";
-        f.transport.value="auto";f.broker.value="broker.emqx.io:8883";f.port.value=0;f.manual.value="";return;
+        f.transport.value="auto";if(f.access)f.access.value="full";f.broker.value="broker.emqx.io:8883";f.port.value=0;f.manual.value="";return;
     }
     case "create":
     case "join":{
@@ -232,7 +244,7 @@ async function action(op,id){
         ${join?'<label>Код приглашения<textarea name="code" required rows="2" placeholder="PB1-…" autocapitalize="characters" spellcheck="false"></textarea></label>':""}
         <label>${join?"Название на этом устройстве":"Название сети"}<input name="name" maxlength="32" required value="${join?"Сеть друзей":""}" placeholder="Например, Команда"></label>
         <small>Ваше устройство · ${esc(state.settings.name)}</small>
-        <div class="box">${state.settings.broker?`Обмен адресами через ${esc(state.settings.broker)}. Данные между устройствами идут напрямую.`:"Автопоиск отключён. Адресами нужно обменяться вручную."} Подключайте только тех, кому доверяете.</div>
+        <div class="box">${state.settings.broker?`Обмен адресами через ${esc(state.settings.broker)}. Данные между устройствами идут напрямую.`:"Автопоиск отключён. Адресами нужно обменяться вручную."} ${!android&&(!state.settings.access||state.settings.access==="full")?"Участникам будут доступны все службы на виртуальном IP этого ПК. ":""}Подключайте только тех, кому доверяете.</div>
         ${actionRow(submit(join?"Войти и подключиться":"Создать и подключиться"))}`,op);
     }
     case "networks":
@@ -265,7 +277,7 @@ async function action(op,id){
         render(result);
         return;
     }
-    case "echoOn":case "echoOff":render(await call(op));return;
+    case "access":render(await call(op,{id}));return;
     case "diagnostics":
         return panel("Диагностика",`<div id="diagnostic">${info(state.status)}</div>
         <h3>Ручной обмен</h3><p>Если сервер недоступен, войдите по одному коду, затем обменяйтесь адресами с каждым участником в обе стороны. Адрес действует 5 минут.</p>
@@ -277,9 +289,9 @@ async function action(op,id){
         return panel("Как это работает?",`<h3>1. Создайте сеть</h3>
         <p>Разрешите VPN и пригласите друзей. Один код подходит для всей команды. Он даёт доступ к открытым сетевым службам устройств.</p>
         <h3>2. Войдите по коду</h3><p>На других устройствах используйте этот код и одинаковый сервер знакомства. Участники видят адреса друг друга. STUN определяет внешний IP и порт, а сервер MQTT передаёт зашифрованные объявления.</p>
-        <h3>3. Подключайтесь по IP</h3><p>Нажмите на IP устройства со статусом «В сети» и вставьте его в игру или приложение. Автопоиск по широковещательным пакетам не поддерживается.</p>
-        <div class="box">Используйте «Диагностику» для проверки задержки или разрешения входящего ping на Windows. Некоторые роутеры и операторы блокируют прямое соединение. Интернет-трафик остаётся вне VPN.</div>
-        <p class="hint">Пиратская бухта · 0.1.0 beta 2</p>`);
+        <h3>3. Подключайтесь по IP</h3><p>Нажмите на IP устройства со статусом «В сети» и вставьте его в игру или приложение. Приложения с поиском по UDP, например «Дружок», могут обнаружить друг друга автоматически.</p>
+        <div class="box">В «Диагностике» видны задержка, запросы ping и ответы системы. В Windows по умолчанию разрешены входящие подключения от участников сети. Некоторые роутеры и операторы блокируют прямое соединение. Интернет-трафик остаётся вне VPN.</div>
+        <p class="hint">Пиратская бухта · 0.1.0 beta 3</p>`);
     }
 }
 async function run(fn){

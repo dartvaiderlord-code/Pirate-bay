@@ -176,7 +176,7 @@ select{cursor:pointer;min-width:0}
 #diagnostic .probe .link{flex:none;padding:0 2px}
 #diagnostic small{font-weight:600}
 #diagnostic .probe small{margin-top:3px;font-size:12px}
-#diagnostic .echo p{margin-top:6px;font-size:13px}
-#diagnostic .echo button{font-size:14px;white-space:normal;padding:8px}
+#diagnostic .access p{margin-top:6px;font-size:13px}
+#diagnostic .access button{font-size:14px;white-space:normal;padding:8px}
 #modal fieldset label:first-child{margin-top:6px}
 @media(max-width:360px){#diagnostic .probe .ic{display:none}#diagnostic .probe .link{font-size:12px}}

@@ -2,14 +2,19 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
-	"github.com/dartvaiderlord-code/Pirate-bay/internal/mesh"
+	"os/exec"
+	"path/filepath"
+
 	"net"
 	"net/netip"
 	"os"
 	"testing"
 	"time"
 
+	"github.com/dartvaiderlord-code/Pirate-bay/internal/mesh"
+	"golang.org/x/sys/windows"
 	"golang.zx2c4.com/wireguard/tun"
 	"golang.zx2c4.com/wireguard/tun/tuntest"
 	"golang.zx2c4.com/wireguard/windows/tunnel/winipcfg"
@@ -197,6 +202,7 @@ func TestWindowsPingOverBackup(t *testing.T) {
 				if a.Status().EchoRequests == 0 || a.Status().EchoReplies == 0 {
 					t.Fatal("missing ICMP counts")
 				}
+				checkSystemPing(t, local.IP, other.IP, remote)
 				checkMessenger(t, local.IP, other.IP, remote, a)
 				return
 			}
@@ -292,4 +298,48 @@ func testSum(packet []byte) uint16 {
 		sum = (sum & 65535) + (sum >> 16)
 	}
 	return ^uint16(sum)
+}
+
+// Check the reverse direction with Windows ping.exe as the initiator.
+// The test peer has a queue instead of a kernel, so only the test fixture
+// implements Echo Reply. Production always delegates ICMP to the OS.
+func checkSystemPing(t *testing.T, local, other netip.Addr, peer *tuntest.ChannelTUN) {
+	dir, err := windows.GetSystemDirectory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 9*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, filepath.Join(dir, "ping.exe"), "-4", "-n", "2", "-w", "2000", other.String())
+	done := make(chan error, 1)
+	go func() { done <- cmd.Run() }()
+	answered := 0
+	for {
+		select {
+		case err := <-done:
+			if err != nil || answered != 2 {
+				t.Fatalf("Windows ping failed, received %d requests: %v", answered, err)
+			}
+			t.Log("ping.exe succeeded via the default Windows route to the VPN peer")
+			return
+		case p := <-peer.Inbound:
+			if len(p) != 60 || p[0] != 0x45 || p[9] != 1 || p[20] != 8 || netip.AddrFrom4([4]byte(p[12:16])) != local || netip.AddrFrom4([4]byte(p[16:20])) != other {
+				continue
+			}
+			reply := bytes.Clone(p)
+			copy(reply[12:], other.AsSlice())
+			copy(reply[16:], local.AsSlice())
+			reply[20] = 0
+			clear(reply[22:24])
+			binary.BigEndian.PutUint16(reply[22:], testSum(reply[20:]))
+			select {
+			case peer.Outbound <- reply:
+				answered++
+			case <-ctx.Done():
+				t.Fatal("stalled virtual peer")
+			}
+		case <-ctx.Done():
+			t.Fatal("ping.exe timed out")
+		}
+	}
 }

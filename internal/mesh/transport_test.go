@@ -83,6 +83,15 @@ func TestAutomaticFallback(t *testing.T) {
 			if !startBlocked {
 				waitUntil(t, func() bool { return bothOnline("standard") }, endpoints[:])
 				blocked.Store(true)
+				// A manual timeout must not cancel the current route
+				// before the independent health window has expired.
+				a := endpoints[0]
+				must(t, a.Check(endpoints[1].room.IP.String()))
+				waitUntil(t, func() bool { return !a.Status().Peers[0].Checking }, endpoints[:])
+				peer := a.Status().Peers[0]
+				if !peer.CheckFailed || !peer.Online || peer.Path != "standard" {
+					t.Fatalf("premature failover: %+v", peer)
+				}
 			}
 			waitUntil(t, func() bool { return bothOnline("backup") }, endpoints[:])
 			for i, s := range endpoints {
