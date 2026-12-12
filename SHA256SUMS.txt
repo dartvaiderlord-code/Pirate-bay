@@ -1,0 +1,2 @@
+207c719cfe51c6b58555df686287b0a2c2278bb0e3b045a650c1f5b9d6abeecc  PirateBay-Windows-x64.zip
+cf9a68feb5d00ae0a7ffa1623ed9050a698d58baebe1787fa382bfceb87d6751  PirateBay-Android.apk
