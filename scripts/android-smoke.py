@@ -46,8 +46,16 @@ if "mInputShown=true" in adb("shell", "dumpsys", "input_method"):
     adb("shell", "input", "keyevent", "KEYCODE_BACK")
 tap("Создать и подключиться")
 tap("android:id/button1")
+
+
+def tunnel_address():
+    # Android 14 permits the IPv4 address query but may reject RTM_GETLINK.
+    addrs = adb("shell", "ip", "-4", "addr", "show")
+    return re.search(r"inet 10\.\d+\.\d+\.\d+/16", addrs)
+
+
 for _ in range(20):
-    if re.search(r"inet 10\.\d+\.\d+\.\d+/16", adb("shell", "ip", "-4", "addr", "show")):
+    if tunnel_address():
         print("Android VPN interface ready")
         break
     time.sleep(1)
@@ -56,6 +64,6 @@ else:
 tap("Закрыть")
 tap("Отключить")
 time.sleep(2)
-if "tun0" in adb("shell", "ip", "link", "show"):
+if tunnel_address():
     raise RuntimeError("VPN did not stop")
 print("Android VPN disconnected")
