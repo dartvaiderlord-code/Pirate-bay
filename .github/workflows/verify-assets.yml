@@ -1,0 +1,67 @@
+name: Check release packages
+on:
+  push:
+    branches: ['distribution/v0.1.0-beta.1']
+permissions:
+  contents: read
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          ref: 3fed6d73b5e8eff4e3378340c81cd72830e1ea68
+          path: source
+          persist-credentials: false
+      - name: Check APK
+        run: |
+          sha256sum -c SHA256SUMS.txt
+          mkdir dist
+          cp PirateBay-Android.apk dist/
+          sudo chown "$USER" /dev/kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          profile: pixel_5
+          disable-animations: true
+          emulator-options: -no-snapshot -no-window -no-boot-anim -noaudio -gpu swiftshader_indirect -camera-back none
+          script: python3 source/scripts/android-smoke.py
+      - if: failure()
+        run: adb -e logcat -d -b crash || true
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Check ZIP
+        shell: bash
+        run: sha256sum -c SHA256SUMS.txt
+      - name: Launch Windows client and inspect accessible controls
+        shell: pwsh
+        run: |
+          Expand-Archive PirateBay-Windows-x64.zip -DestinationPath app
+          Add-Type -AssemblyName UIAutomationClient
+          Add-Type -AssemblyName UIAutomationTypes
+          $app = Start-Process -FilePath "$PWD/app/PirateBay.exe" -PassThru
+          $ready = $false
+          for ($i = 0; $i -lt 35; $i++) {
+            Start-Sleep -Seconds 1
+            $app.Refresh()
+            if ($app.HasExited) { throw "Client exited with code $($app.ExitCode)" }
+            if ($app.MainWindowHandle -eq 0) { continue }
+            $root = [System.Windows.Automation.AutomationElement]::FromHandle($app.MainWindowHandle)
+            $controls = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+            $names = @($controls | ForEach-Object { $_.Current.Name })
+            if ($names -contains 'Создать сеть') { $ready=$true; break }
+          }
+          $names | Select-Object -First 25
+          $app.CloseMainWindow()
+          if (-not $ready) {throw "Unable to find the Create button in the application window"}
