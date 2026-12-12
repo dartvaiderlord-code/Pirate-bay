@@ -1,0 +1,22 @@
+name: Attach verified beta packages
+on:
+  push:
+    branches: ['distribution/v0.1.0-beta.3']
+    paths: ['*.apk', '*.zip', 'SHA256SUMS.txt']
+permissions:
+  contents: write
+jobs:
+  upload:
+    if: github.repository == 'dartvaiderlord-code/Pirate-bay'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: sha256sum -c SHA256SUMS.txt
+      - name: Attach to existing draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(gh release view v0.1.0-beta.3 --json isDraft --jq '.isDraft')" = true
+          gh release upload v0.1.0-beta.3 PirateBay-Android.apk PirateBay-Windows-x64.zip SHA256SUMS.txt
