@@ -11,18 +11,21 @@ import (
 )
 
 type signal struct {
+	cancel   context.CancelFunc
+	done     chan struct{}
 	incoming chan []byte
 	outgoing chan []byte
 	state    chan string
 }
 
 func newSignal() *signal {
-	return &signal{make(chan []byte, 64), make(chan []byte, 1), make(chan string, 1)}
+	return &signal{done: make(chan struct{}), incoming: make(chan []byte, 64), outgoing: make(chan []byte, 1), state: make(chan string, 1)}
 }
 
 // The broker sees only a random topic and AEAD ciphertext. No retained
 // messages, stable client identifiers or VPN traffic go to it.
 func (s *signal) run(ctx context.Context, server, topic string, config *tls.Config) {
+	defer close(s.done)
 	if server == "" {
 		return
 	}

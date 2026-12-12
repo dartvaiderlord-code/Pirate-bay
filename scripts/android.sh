@@ -14,7 +14,7 @@ cp ui/icon.png "$out/res/drawable-nodpi/icon.png"
 cp ui/OFL.txt "$out/assets/"
 if [[ -f NOTICE.txt ]]; then cp NOTICE.txt "$out/assets/"; fi
 aapt2 compile --dir "$out/res" -o "$out/res.zip"
-aapt2 link -I "$ANDROID_JAR" --manifest android/AndroidManifest.xml --java "$out/gen" \
+aapt2 link --custom-package net.piratebay.app -I "$ANDROID_JAR" --manifest android/AndroidManifest.xml --java "$out/gen" \
   -A "$out/assets" -o "$out/app.apk" "$out/res.zip"
 javac -encoding UTF-8 --release 8 -classpath "$ANDROID_JAR" -d "$out/classes" \
    "$out/gen/net/piratebay/app/R.java" android/src/net/piratebay/app/*.java

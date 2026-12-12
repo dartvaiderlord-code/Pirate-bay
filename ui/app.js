@@ -17,7 +17,12 @@ let busy=false, testingIP="";
 const current = () => state.networks.find(n=>n.id===selected);
 const modeNames = {standard:"WireGuard",backup:"Резервный UDP"};
 const accessNames = {busy:"Применяем правило…",full:"Все протоколы IPv4",ping:"Только ping",system:"Правила Windows",error:"Правило не применилось"};
-const signalNames = {ready:"Доступен",connecting:"Подключение…",failed:"Нет связи",manual:"Ручной обмен"};
+const modes = {
+    regular:["Постоянный","Объявлять адреса каждые 30 секунд. Сервер остаётся подключённым."],
+    economy:["Экономный","Когда все участники на связи, отправлять адреса раз в 5 минут. Новые участники по-прежнему видны."],
+    autonomous:["Автономный","После 8 секунд устойчивой связи со всеми участниками отключаться от сервера. При потере связи поиск возобновится."]
+};
+const signalNames = {paused:"На паузе",ready:"Доступен",connecting:"Подключение…",failed:"Нет связи",manual:"Ручной обмен"};
 
 async function call(op, args={}) {
     const raw=JSON.stringify({op,...args});
@@ -125,6 +130,7 @@ function participants(st){
         ${button("diagnostics","Диагностика","pulse","link")}</div>`+
         row({os:state.os,name:state.settings.name,ip:st.ip},true)+st.peers.map(p=>row(p,false)).join("")+
         (!st.peers.length?`<p class="hint">Пригласите друзей по коду. Здесь появятся их IP и задержка связи.</p>`:"")+
+        (st.signal==="paused"?'<p class="hint">Сервер знакомства на паузе. Чтобы добавить друга, нажмите «Пригласить» → «Найти участников».</p>':"")+
         diagnostics(st).map(h=>`<p class="hint warn">${h}</p>`).join("");
 }
 
@@ -163,6 +169,7 @@ function render(result){
             $("#diagnostic").dataset.view=html;
         }
     }
+    updateDiscovery(st);
     if(testingIP){
         const p=st?.peers.find(item=>item.ip===testingIP);
         if(!p)testingIP="";
@@ -173,9 +180,50 @@ function render(result){
     }
 }
 const submit = label => `<button class="primary" type="submit">${label}${icon("arrow")}</button>`;
+function modePicker(live=false){
+    const mode=state.settings.mode||"regular";
+    const options=Object.entries(modes).map(([value,[name]])=>
+        `<option value="${value}" ${mode===value?"selected":""}>${name}</option>`).join("");
+    return `<label id="modeField" ${state.settings.broker?"":"hidden"}>Режим сервера знакомства
+        <select name="mode" ${live?'id="liveMode"':""}>${options}</select>
+        <small id="modeHelp">${modes[mode][1]}</small></label>`;
+}
+function searchControl(){
+    return `<div id="searchControl" ${state.settings.mode==="autonomous"?"":"hidden"}>
+        <p>Чтобы добавить друга, включите поиск на каждом устройстве, где сервер на паузе.</p>
+        ${button("search","Найти участников","pulse","secondary wide")}
+        </div>`;
+}
+function updateDiscovery(st){
+    if(!st)return;
+    const mode=state.settings.mode||"regular";
+    const live=$("#liveMode");
+    if(live){
+        if(live.value!==mode)live.value=mode;
+        $("#modeHelp").textContent=modes[mode][1];
+        const status=$("#brokerStatus");
+        status.textContent=signalNames[st.signal];
+        status.className=st.signal==="ready"?"good":st.signal==="failed"?"warn":"";
+        $("#schedule").textContent=st.signal==="paused"?"Туннель работает напрямую.":st.signal!=="ready"?"":st.publishSeconds===300?"Объявления каждые 5 минут":"Объявления каждые 30 секунд";
+    }
+    const control=$("#searchControl");
+    if(!control)return;
+    control.hidden=mode!=="autonomous"||!state.settings.broker;
+    const btn=control.querySelector("button");
+    btn.disabled=st.searchSeconds>0;
+    btn.textContent=btn.disabled?`Поиск · ${st.searchSeconds} с`:"Найти участников";
+}
+function brokerPanel(st){
+    if(st.signal==="manual")return "";
+    return `<div class="box broker">
+        <div class="brokerHead"><strong>Сервер знакомства</strong><b id="brokerStatus"></b></div>
+        <small id="schedule"></small>
+        ${modePicker(true)}${searchControl()}
+    </div>`;
+}
 function settings(){
     const s=state.settings;
-    panel("Настройки",`${state.active?"<p>Чтобы изменить настройки, отключитесь от сети.</p>":""}
+    panel("Настройки",`${state.active?"<p>Режим сервера знакомства можно менять в «Диагностике». Для остальных настроек отключитесь от сети.</p>":""}
         <fieldset ${state.active?"disabled":""} style="padding:0;border:0;margin:0;min-width:0">
         <label>Имя устройства<input name="name" required maxlength="32" value="${esc(s.name)}"></label>
         <label>Режим подключения<select name="transport">
@@ -192,6 +240,7 @@ function settings(){
         <small>До четырёх серверов, каждый с новой строки. Оставьте поле пустым, чтобы отключить STUN.</small></label>
         <label>Сервер знакомства · MQTT с TLS<input name="broker" value="${esc(s.broker)}" placeholder="broker.emqx.io:8883" spellcheck="false">
         <small>У всех участников должен быть один сервер. Пустое поле включает ручной обмен адресами.</small></label>
+        ${modePicker()}
         <details ${s.port||s.manual?"open":""}><summary>UDP-порт и внешний адрес</summary>
         <label>Локальный UDP-порт<input type="number" name="port" min="0" max="65535" value="${s.port}" inputmode="numeric"><small>0 — свободный порт. В режиме «Авто» резервный порт выбирается отдельно.</small></label>
         <label>Внешний IPv4 и порт<input name="manual" value="${esc(s.manual)}" placeholder="203.0.113.5:52100">
@@ -219,7 +268,7 @@ function info(st){
         line("Ping · запросы / ответы",(st.echoRequests||0)+" / "+(st.echoReplies||0))+
         line("Копии UDP-объявлений",st.broadcasts||0)+
         (st.echoRequests>0 && !st.echoReplies?'<p class="hint warn">Запрос дошёл до устройства. Система ещё не ответила. Проверьте правила безопасности и маршрут до виртуального IP отправителя.</p>':"")+
-        "<h3>Подключение</h3>"+line("Сервер знакомства",signalNames[st.signal])+
+        "<h3>Подключение</h3>"+
         (st.port?line("WireGuard · порт",st.port+" UDP")+line("Адрес STUN",mapping(st.external)):"")+
         (st.backupPort?line("Резервный порт",st.backupPort+" UDP")+line("Резервный STUN",mapping(st.backupExternal)):"")+
         (state.settings.manual?line("Указан вручную",state.settings.manual):"")+
@@ -234,7 +283,7 @@ async function action(op,id){
     case "defaults":{
         const f=$("#modal form").elements;
         f.stun.value="stun.cloudflare.com:3478\nstun.l.google.com:19302";
-        f.transport.value="auto";if(f.access)f.access.value="full";f.broker.value="broker.emqx.io:8883";f.port.value=0;f.manual.value="";return;
+        f.mode.value="economy";$("#modeField").hidden=false;$("#modeHelp").textContent=modes.economy[1];f.transport.value="auto";if(f.access)f.access.value="full";f.broker.value="broker.emqx.io:8883";f.port.value=0;f.manual.value="";return;
     }
     case "create":
     case "join":{
@@ -263,9 +312,12 @@ async function action(op,id){
     case "delete":closePanel();render(await call("forget",{id}));return;
     case "invite":{
         const {value}=await call("invite",{id:selected});
-        return panel("Пригласить в сеть",`<p>В «${esc(current().name)}» можно войти по этому коду. Передавайте его только доверенным людям.</p>
+        panel("Пригласить в сеть",`<p>В «${esc(current().name)}» можно войти по этому коду. Передавайте его только доверенным людям.</p>
             <div class="code">${esc(value)}</div><p>На другом устройстве выберите «Войти по коду». Используйте одинаковый сервер знакомства.</p>`+
-            actionRow(button("copy","Скопировать","copy","primary",value),android?button("share","Поделиться",null,"secondary",value):""));
+            actionRow(button("copy","Скопировать","copy","primary",value),android?button("share","Поделиться",null,"secondary",value):"")+
+            (state.active&&state.settings.broker&&state.settings.mode==="autonomous"?searchControl():""));
+        updateDiscovery(state.status);
+        return;
     }
     case "share":return call("share",{value:id});
     case "copy":return copy(id);
@@ -278,12 +330,18 @@ async function action(op,id){
         return;
     }
     case "access":render(await call(op,{id}));return;
+    case "search":
+        render(await call("search"));
+        toast("Поиск запрошен на одну минуту");
+        return;
     case "diagnostics":
-        return panel("Диагностика",`<div id="diagnostic">${info(state.status)}</div>
+        panel("Диагностика",`${brokerPanel(state.status)}<div id="diagnostic">${info(state.status)}</div>
         <h3>Ручной обмен</h3><p>Если сервер недоступен, войдите по одному коду, затем обменяйтесь адресами с каждым участником в обе стороны. Адрес действует 5 минут.</p>
         ${button("contact","Скопировать мой адрес","copy","secondary wide")}
         <label>Адрес участника<textarea name="code" required rows="2" placeholder="PB-A.…" spellcheck="false"></textarea></label>
         ${actionRow(submit("Добавить участника"))}`,"import");
+        updateDiscovery(state.status);
+        return;
     case "contact":return copy((await call("contact")).value);
     case "help":
         return panel("Как это работает?",`<h3>1. Создайте сеть</h3>
@@ -291,7 +349,7 @@ async function action(op,id){
         <h3>2. Войдите по коду</h3><p>На других устройствах используйте этот код и одинаковый сервер знакомства. Участники видят адреса друг друга. STUN определяет внешний IP и порт, а сервер MQTT передаёт зашифрованные объявления.</p>
         <h3>3. Подключайтесь по IP</h3><p>Нажмите на IP устройства со статусом «В сети» и вставьте его в игру или приложение. Приложения с поиском по UDP, например «Дружок», могут обнаружить друг друга автоматически.</p>
         <div class="box">В «Диагностике» видны задержка, запросы ping и ответы системы. В Windows по умолчанию разрешены входящие подключения от участников сети. Некоторые роутеры и операторы блокируют прямое соединение. Интернет-трафик остаётся вне VPN.</div>
-        <p class="hint">Пиратская бухта · 0.1.0 beta 3</p>`);
+        <p class="hint">Пиратская бухта · 0.1.0 beta 4</p>`);
     }
 }
 async function run(fn){
@@ -302,6 +360,27 @@ async function run(fn){
 document.addEventListener("click",e=>{
     const el=e.target.closest("[data-do]");
     if(el)run(()=>action(el.dataset.do,el.dataset.id));
+});
+document.addEventListener("input",e=>{
+    if(e.target.name==="broker")$("#modeField").hidden=!e.target.value.trim();
+});
+document.addEventListener("change",e=>{
+    const el=e.target;
+    if(el.name!=="mode")return;
+    if(el.id!=="liveMode"){
+        $("#modeHelp").textContent=modes[el.value][1];
+        return;
+    }
+    if(busy){el.value=state.settings.mode||"regular";return}
+    run(async()=>{
+        try{
+            render(await call("mode",{id:el.value}));
+            toast("Режим сохранён");
+        }catch(err){
+            el.value=state.settings.mode||"regular";
+            throw err;
+        }
+    });
 });
 document.addEventListener("submit",e=>{
     e.preventDefault();

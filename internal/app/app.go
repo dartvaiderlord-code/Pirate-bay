@@ -69,7 +69,7 @@ func Open(dir, name string) (*App, error) {
 		if mesh.CleanName(name) == "" {
 			name = "Моё устройство"
 		}
-		cfg := config{seed, map[string]string{}, []network{}, mesh.Settings{Name: name, Broker: mesh.DefaultBroker, STUN: mesh.DefaultSTUN}}
+		cfg := config{seed, map[string]string{}, []network{}, mesh.Settings{Name: name, Mode: mesh.Economy, Broker: mesh.DefaultBroker, STUN: mesh.DefaultSTUN}}
 		return a, a.save(cfg)
 	}
 	if err != nil {
@@ -78,6 +78,10 @@ func Open(dir, name string) (*App, error) {
 	data, err = unprotect(data)
 	if err != nil || json.Unmarshal(data, &a.config) != nil || len(a.config.Seed) != 32 || a.config.Codes == nil {
 		return nil, errors.New("Не удалось прочитать настройки устройства")
+	}
+	// Preserve the original 30-second policy for existing installations.
+	if a.config.Settings.Mode == "" {
+		a.config.Settings.Mode = mesh.Regular
 	}
 	return a, nil
 }
@@ -254,6 +258,25 @@ func (a *App) handle(req request, res *response) error {
 		a.pending = room
 		res.Value = room.IP.String()
 		res.Route = room.Prefix.Addr().String()
+		return nil
+	case "mode", "search":
+		if a.session == nil {
+			return errors.New("Сначала подключитесь к сети")
+		}
+		if req.Op == "search" {
+			return a.session.Search()
+		}
+		if req.ID == "" || cfg.Settings.Broker == "" {
+			return errors.New("Укажите сервер знакомства и режим")
+		}
+		cfg.Settings.Mode = req.ID
+		if err := cfg.Settings.Validate(); err != nil {
+			return err
+		}
+		if err := a.save(cfg); err != nil {
+			return err
+		}
+		a.session.SetMode(req.ID)
 		return nil
 	case "check", "access":
 		if a.session == nil {

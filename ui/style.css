@@ -180,3 +180,13 @@ select{cursor:pointer;min-width:0}
 #diagnostic .access button{font-size:14px;white-space:normal;padding:8px}
 #modal fieldset label:first-child{margin-top:6px}
 @media(max-width:360px){#diagnostic .probe .ic{display:none}#diagnostic .probe .link{font-size:12px}}
+
+.brokerHead{display:flex;justify-content:space-between;align-items:baseline;gap:6px 12px;flex-wrap:wrap}
+.brokerHead strong,#modeField{color:var(--ink)}
+.brokerHead b{font-size:13px}
+#modal .broker #modeField{margin-top:12px}
+.broker select{background:var(--layer)}
+#schedule:empty{display:none}
+#modal #searchControl p{font-size:13px;line-height:1.5;margin:12px 0 0}
+#modal #searchControl button{font-size:14px;margin-top:10px}
+#searchControl button:disabled{color:var(--mint);opacity:1;cursor:default}

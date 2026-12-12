@@ -15,6 +15,7 @@ import (
 )
 
 type Settings struct {
+	Mode      string `json:"mode"`
 	Access    string `json:"access"`
 	Transport string `json:"transport"`
 	Name      string `json:"name"`
@@ -38,6 +39,9 @@ func validServer(s string) bool {
 	return true
 }
 func (s Settings) Validate() error {
+	if !validMode(s.Mode) {
+		return errors.New("Неизвестный режим сервера знакомства")
+	}
 	switch s.Access {
 	case "", "full", "ping", "system":
 	default:

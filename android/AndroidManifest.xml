@@ -1,16 +1,16 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="net.piratebay.app" android:versionCode="3" android:versionName="0.1.0-beta.3">
+    package="net.piratebay.mesh" android:versionCode="4" android:versionName="0.1.0-beta.4">
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35"/>
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
-    <application android:label="Пиратская бухта" android:icon="@drawable/icon"
+    <application android:label="Пиратская бухта β4" android:icon="@drawable/icon"
         android:theme="@android:style/Theme.Material.NoActionBar"
         android:extractNativeLibs="true" android:allowBackup="false"
         android:usesCleartextTraffic="false" android:supportsRtl="true">
-        <activity android:name=".MainActivity" android:exported="true"
+        <activity android:name="net.piratebay.app.MainActivity" android:exported="true"
             android:launchMode="singleTop" android:windowSoftInputMode="adjustResize"
             android:configChanges="keyboardHidden|orientation|screenSize|smallestScreenSize|uiMode">
             <intent-filter>
@@ -18,7 +18,7 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
-        <service android:name=".TunnelService" android:exported="false"
+        <service android:name="net.piratebay.app.TunnelService" android:exported="false"
             android:permission="android.permission.BIND_VPN_SERVICE"
             android:foregroundServiceType="specialUse">
             <intent-filter><action android:name="android.net.VpnService"/></intent-filter>

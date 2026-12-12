@@ -49,3 +49,39 @@ func TestPersistence(t *testing.T) {
 		t.Fatal("wrong room")
 	}
 }
+
+func TestModePersistence(t *testing.T) {
+	dir := t.TempDir()
+	open := func() *App {
+		a, err := Open(dir, "ПК")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return a
+	}
+	a := open()
+	if a.config.Settings.Mode != "economy" {
+		t.Fatal("wrong default")
+	}
+	legacy := a.config
+	legacy.Settings.Mode = ""
+	if err := a.save(legacy); err != nil {
+		t.Fatal(err)
+	}
+	a = open()
+	if a.config.Settings.Mode != "regular" {
+		t.Fatal("old installation changed mode")
+	}
+	cfg := a.config.Settings
+	cfg.Mode = "autonomous"
+	raw, _ := json.Marshal(request{Op: "save", Settings: cfg})
+	a.Call(string(raw))
+	if open().config.Settings.Mode != "autonomous" {
+		t.Fatal("choice not persisted")
+	}
+	cfg.Mode = "bad"
+	raw, _ = json.Marshal(request{Op: "save", Settings: cfg})
+	if !strings.Contains(a.Call(string(raw)), "error") || open().config.Settings.Mode != "autonomous" {
+		t.Fatal("saved invalid mode")
+	}
+}

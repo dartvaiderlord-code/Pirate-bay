@@ -76,7 +76,7 @@ func TestValidation(t *testing.T) {
 	must(t, (Settings{Name: "ПК", Broker: DefaultBroker, STUN: DefaultSTUN}).Validate())
 }
 
-func testBroker(t *testing.T) (string, *tls.Config) {
+func testBroker(t *testing.T) (string, *tls.Config, *mqtt.Server) {
 	sample := httptest.NewTLSServer(nil)
 	pool := x509.NewCertPool()
 	pool.AddCert(sample.Certificate())
@@ -87,7 +87,7 @@ func testBroker(t *testing.T) (string, *tls.Config) {
 	must(t, srv.AddListener(listener))
 	must(t, srv.Serve())
 	t.Cleanup(func() { srv.Close() })
-	return listener.Address(), &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
+	return listener.Address(), &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}, srv
 }
 func testSTUN(t *testing.T) string {
 	conn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
@@ -131,7 +131,7 @@ func waitUntil(t *testing.T, check func() bool, ss []*Session) {
 // Real UDP, TLS MQTT, STUN and WireGuard. Only the operating system TUN
 // endpoints are replaced with in-memory packet queues.
 func TestThreePeers(t *testing.T) {
-	addr, config := testBroker(t)
+	addr, config, _ := testBroker(t)
 	server := testSTUN(t)
 	code := NewCode()
 	var ss []*Session

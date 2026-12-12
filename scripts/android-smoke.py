@@ -38,7 +38,7 @@ def tap(label, role=None, timeout=35):
 if adb("shell", "getprop", "ro.kernel.qemu") != "1":
     raise RuntimeError("Requires a disposable emulator")
 adb("install", "-r", "-g", "dist/PirateBay-Android.apk")
-adb("shell", "am", "start", "-W", "net.piratebay.app/.MainActivity")
+adb("shell", "am", "start", "-W", "net.piratebay.mesh/net.piratebay.app.MainActivity")
 tap("Создать сеть", timeout=65)
 tap(None, "android.widget.EditText")
 adb("shell", "input", "text", "Test")

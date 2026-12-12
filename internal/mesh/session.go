@@ -34,6 +34,8 @@ type Peer struct {
 	Checking    bool   `json:"checking"`
 }
 type Status struct {
+	PublishSeconds int              `json:"publishSeconds"`
+	SearchSeconds  int              `json:"searchSeconds"`
 	Broadcasts     uint64           `json:"broadcasts"`
 	EchoRequests   uint64           `json:"echoRequests"`
 	EchoReplies    uint64           `json:"echoReplies"`
@@ -65,6 +67,9 @@ type member struct {
 	token                                 [16]byte
 }
 type Session struct {
+	policy             brokerPolicy
+	changed            chan struct{}
+	tlsConfig          *tls.Config
 	mu                 sync.Mutex
 	room               *Room
 	settings           Settings
@@ -103,7 +108,11 @@ func start(r *Room, s Settings, t tun.Device, platform string, tlsConfig *tls.Co
 		return nil, errors.New("Не удалось открыть UDP-порт. Выберите другой порт в настройках.")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	session := &Session{room: r, settings: s, platform: platform, wg: wg, host: host, bind: b, bus: newSignal(), ctx: ctx, cancel: cancel, peers: map[string]*member{}}
+	session := &Session{
+		room: r, settings: s, platform: platform, wg: wg, host: host, bind: b,
+		bus: &signal{}, policy: brokerPolicy{mode: s.Mode}, changed: make(chan struct{}, 1),
+		tlsConfig: tlsConfig, ctx: ctx, cancel: cancel, peers: map[string]*member{},
+	}
 	session.status = Status{IP: r.IP.String(), Port: b.plain.port(), BackupPort: b.backup.port(), Signal: "connecting"}
 	if s.Broker == "" {
 		session.status.Signal = "manual"
@@ -115,7 +124,6 @@ func start(r *Room, s Settings, t tun.Device, platform string, tlsConfig *tls.Co
 		}
 		session.SetAccess(mode)
 	}
-	go session.bus.run(ctx, s.Broker, r.topic, tlsConfig)
 	go session.loop()
 	return session, nil
 }
@@ -214,11 +222,16 @@ func (s *Session) loop() {
 	updates := make(chan paths, 1)
 	go s.discover(updates)
 	for {
+		s.mu.Lock()
+		s.syncBroker(time.Now())
+		s.mu.Unlock()
 		select {
 		case <-s.ctx.Done():
 			return
 		case <-s.wg.Wait():
 			return
+		case <-s.changed:
+			continue
 		case result := <-updates:
 			s.mu.Lock()
 			s.status.Resolved = true
@@ -229,13 +242,11 @@ func (s *Session) loop() {
 				s.backup = result.backup.candidates
 				s.needPublish = true
 			}
-			s.publish()
 			s.mu.Unlock()
 		case state := <-s.bus.state:
 			s.mu.Lock()
 			s.status.Signal = state
 			s.needPublish = true
-			s.publish()
 			s.mu.Unlock()
 		case msg := <-s.bus.incoming:
 			s.accept(msg, false)
@@ -246,7 +257,6 @@ func (s *Session) loop() {
 		case <-tick.C:
 			s.mu.Lock()
 			s.refresh()
-			s.publish()
 			s.mu.Unlock()
 		}
 	}
@@ -269,18 +279,6 @@ func (s *Session) Import(str string) error {
 		return errContact
 	}
 	return s.accept(data, true)
-}
-func (s *Session) publish() {
-	elapsed := time.Since(s.lastPublish)
-	if s.status.Signal != "ready" || len(s.candidates)+len(s.backup) == 0 || elapsed < time.Second || (!s.needPublish && elapsed < 30*time.Second) {
-		return
-	}
-	select {
-	case s.bus.outgoing <- s.packet():
-		s.lastPublish = time.Now()
-		s.needPublish = false
-	default:
-	}
 }
 
 func (s *Session) accept(msg []byte, manual bool) error {
@@ -335,7 +333,7 @@ func (s *Session) accept(msg []byte, manual bool) error {
 		}
 	}
 	s.peers[a.Key] = p
-	if fresh {
+	if fresh || changed {
 		s.needPublish = true
 	}
 	return nil
