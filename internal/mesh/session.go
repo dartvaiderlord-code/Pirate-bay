@@ -19,18 +19,19 @@ import (
 )
 
 type Peer struct {
-	Name      string `json:"name"`
-	OS        string `json:"os"`
-	IP        string `json:"ip"`
-	Online    bool   `json:"online"`
-	Age       int64  `json:"age"`
-	RX        uint64 `json:"rx"`
-	TX        uint64 `json:"tx"`
-	Path      string `json:"path"`
-	RTT       int64  `json:"rtt"`
-	LastReply int64  `json:"lastReply"`
-	Legacy    bool   `json:"legacy"`
-	Checking  bool   `json:"checking"`
+	Name        string `json:"name"`
+	OS          string `json:"os"`
+	IP          string `json:"ip"`
+	Online      bool   `json:"online"`
+	Age         int64  `json:"age"`
+	RX          uint64 `json:"rx"`
+	TX          uint64 `json:"tx"`
+	Path        string `json:"path"`
+	RTT         int64  `json:"rtt"`
+	LastReply   int64  `json:"lastReply"`
+	Legacy      bool   `json:"legacy"`
+	CheckFailed bool   `json:"checkFailed"`
+	Checking    bool   `json:"checking"`
 }
 type Status struct {
 	Broadcasts     uint64           `json:"broadcasts"`
@@ -48,12 +49,19 @@ type Status struct {
 	AccessError    string           `json:"accessError"`
 	Peers          []Peer           `json:"peers"`
 }
+type challenge struct {
+	sent  time.Time
+	token [16]byte
+}
 type member struct {
 	Peer
 	addr                                  [4]byte
 	latest                                announcement
 	joined, lastSeen, lastRX, lastAttempt time.Time
 	sent, confirmed                       time.Time
+	checkingSince                         time.Time
+	previous                              [2]challenge
+	pendingAddresses                      bool
 	token                                 [16]byte
 }
 type Session struct {
@@ -315,7 +323,13 @@ func (s *Session) accept(msg []byte, manual bool) error {
 	p.OS = a.OS
 	p.lastSeen = now
 	p.Legacy = a.Version < 2
-	if fresh || manual || changed {
+	// STUN candidates can disappear for a cycle or change order. Keep
+	// WireGuard's authenticated endpoint while it still answers. Retain
+	// the new list for fast recovery if the active mapping actually moved.
+	usable := (p.Path == "standard" && len(a.Addrs) > 0) || (p.Path == "backup" && len(a.Backup) > 0)
+	if changed && p.Online && !p.Legacy && usable && !manual {
+		p.pendingAddresses = true
+	} else if fresh || manual || changed {
 		if err := s.connect(p, p.Path == "backup"); err != nil {
 			return err
 		}
@@ -328,6 +342,7 @@ func (s *Session) accept(msg []byte, manual bool) error {
 }
 
 func (s *Session) connect(p *member, preferBackup bool) error {
+	p.pendingAddresses = false
 	plainOK := s.bind.plain.port() != 0 && len(p.latest.Addrs) > 0
 	backupOK := s.bind.backup.port() != 0 && len(p.latest.Backup) > 0
 	if !plainOK && !backupOK {
@@ -339,6 +354,9 @@ func (s *Session) connect(p *member, preferBackup bool) error {
 		p.Checking = false
 		p.confirmed = time.Time{}
 		p.sent = time.Time{}
+		p.token = [16]byte{}
+		p.previous = [2]challenge{}
+		s.updateTargets()
 		return nil
 	}
 	path, prefix, endpoints := "standard", "", p.latest.Addrs
@@ -352,6 +370,10 @@ func (s *Session) connect(p *member, preferBackup bool) error {
 	conf := fmt.Sprintf("public_key=%s\nreplace_allowed_ips=true\nallowed_ip=%s/32\nendpoint=%s%s\npersistent_keepalive_interval=12\n", p.latest.Key, p.IP, prefix, strings.Join(addresses, ","))
 	if err := s.wg.IpcSet(conf); err != nil {
 		return errors.New("Не удалось настроить прямое соединение")
+	}
+	if path != p.Path {
+		p.previous = [2]challenge{}
+		p.token = [16]byte{}
 	}
 	p.Path = path
 	p.lastAttempt = time.Now()
@@ -370,6 +392,9 @@ func (s *Session) probe(p *member) {
 	sent := time.Now()
 	select {
 	case s.host.inject <- req:
+		// Do not discard a delayed valid reply when a retry is sent.
+		p.previous[1] = p.previous[0]
+		p.previous[0] = challenge{p.sent, p.token}
 		p.token = req.token
 		p.sent = sent
 	default:
@@ -386,7 +411,14 @@ func (s *Session) Check(ip string) error {
 		if p.Legacy || p.Path == "" {
 			return errors.New("Установите новую версию на обоих устройствах и выберите режим «Авто»")
 		}
+		if p.Checking {
+			return nil
+		}
 		p.Checking = true
+		p.CheckFailed = false
+		p.checkingSince = time.Now()
+		p.token = [16]byte{}
+		p.previous = [2]challenge{}
 		s.probe(p)
 		return nil
 	}
@@ -394,11 +426,22 @@ func (s *Session) Check(ip string) error {
 }
 func (s *Session) confirm(msg receipt) {
 	for _, p := range s.peers {
-		if p.addr != msg.peer || p.token == [16]byte{} || p.token != msg.token || p.sent.IsZero() || msg.at.Before(p.sent) || msg.at.Sub(p.sent) > 5*time.Second {
+		if p.addr != msg.peer || msg.token == [16]byte{} {
+			continue
+		}
+		sent := time.Time{}
+		for _, c := range [3]challenge{{p.sent, p.token}, p.previous[0], p.previous[1]} {
+			if msg.token == c.token {
+				sent = c.sent
+				break
+			}
+		}
+		if sent.IsZero() || msg.at.Before(sent) || msg.at.Sub(sent) > 5*time.Second {
 			continue
 		}
 		p.token = [16]byte{}
-		p.RTT = max(1, msg.at.Sub(p.sent).Milliseconds())
+		p.previous = [2]challenge{}
+		p.RTT = max(1, msg.at.Sub(sent).Milliseconds())
 		p.confirmed = msg.at
 		if !p.Online {
 			p.Online = true
@@ -436,6 +479,8 @@ func (s *Session) refresh() {
 				// The other side has already moved to the new path. Give it a
 				// full evaluation window instead of immediately switching back
 				// because the old path timed out on our side too.
+				current.token = [16]byte{}
+				current.previous = [2]challenge{}
 				current.Path = path
 				current.lastAttempt = now
 				s.probe(current)
@@ -461,10 +506,15 @@ func (s *Session) refresh() {
 		if p.Path == "" {
 			continue
 		}
-		if p.Checking && now.Sub(p.sent) > 3*time.Second {
+		if p.Checking && now.Sub(p.checkingSince) >= 5*time.Second {
 			p.Checking = false
-			p.Online = false
-			p.confirmed = time.Time{}
+			p.CheckFailed = true
+			// Keep the independent reachability timeout. A missed manual
+			// request alone must not disrupt an active session.
+		}
+		if p.pendingAddresses && now.Sub(p.confirmed) >= 6*time.Second {
+			s.connect(p, p.Path == "backup")
+			continue
 		}
 		// On a new backup path an existing handshake can be in flight
 		// for up to five seconds. Leave enough time for multiple retries.
@@ -474,8 +524,16 @@ func (s *Session) refresh() {
 		}
 		if !p.Online && now.Sub(p.lastAttempt) >= window && (!p.Legacy || now.Sub(p.lastRX) > 30*time.Second) {
 			s.connect(p, p.Path != "backup")
-		} else if now.Sub(p.sent) >= 4*time.Second {
-			s.probe(p)
+		} else {
+			// A healthy link idles for four seconds. A missing response
+			// earns extra attempts before we change ports or report loss.
+			interval := 4 * time.Second
+			if p.token != [16]byte{} && (p.Online || p.Checking || now.Sub(p.lastAttempt) < 8*time.Second) {
+				interval = 1500 * time.Millisecond
+			}
+			if now.Sub(p.sent) >= interval {
+				s.probe(p)
+			}
 		}
 	}
 	s.updateTargets()

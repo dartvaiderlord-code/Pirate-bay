@@ -86,34 +86,37 @@ func TestWindowsEcho(t *testing.T) {
 	if err = rule.SetAccess("system"); err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("Windows replied after opt out: %t", ping())
+	after := ping()
+	t.Logf("Windows replied after opt out: %t", after)
+	if !before && after {
+		t.Fatal("Windows still permits echo after rule removal")
+	}
+	if err = rule.SetAccess("full"); err != nil {
+		t.Fatal(err)
+	}
+	if !ping() && !ping() {
+		t.Fatal("full policy missing")
+	}
+	if err = adapter.Close(); err != nil {
+		t.Fatal(err)
+	}
+	t.Log("Full policy removed and verified on disconnect")
 }
 
 // The in-memory TUN fixture exercises byte transport only. For the OS
 // construct an IPv4/ICMP packet with RFC 1071 checksums on both headers.
 func echoRequest(dst, src netip.Addr) []byte {
-	checksum := func(packet []byte) uint16 {
-		var sum uint32
-		for len(packet) > 1 {
-			sum += uint32(binary.BigEndian.Uint16(packet))
-			packet = packet[2:]
-		}
-		for sum > 65535 {
-			sum = (sum & 65535) + (sum >> 16)
-		}
-		return ^uint16(sum)
-	}
 	ip := make([]byte, 60)
 	ip[0], ip[3], ip[8], ip[9] = 0x45, 60, 64, 1
 	copy(ip[12:], src.AsSlice())
 	copy(ip[16:], dst.AsSlice())
-	binary.BigEndian.PutUint16(ip[10:], checksum(ip[:20]))
+	binary.BigEndian.PutUint16(ip[10:], testSum(ip[:20]))
 	icmp := ip[20:]
 	icmp[0] = 8
 	icmp[5] = 42
 	icmp[7] = 1
 	copy(icmp[8:], []byte("PirateBay tunnel test"))
-	binary.BigEndian.PutUint16(icmp[2:], checksum(icmp))
+	binary.BigEndian.PutUint16(icmp[2:], testSum(icmp))
 	return ip
 }
 
@@ -195,7 +198,6 @@ func TestWindowsPingOverBackup(t *testing.T) {
 					t.Fatal("missing ICMP counts")
 				}
 				checkMessenger(t, local.IP, other.IP, remote, a)
-
 				return
 			}
 		case <-timeout:

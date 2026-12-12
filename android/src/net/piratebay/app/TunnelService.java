@@ -29,11 +29,12 @@ public final class TunnelService extends VpnService {
                     .setContentIntent(open)
                     .addAction(new Notification.Action.Builder(null, "Отключить", stop).build()).build();
             startForeground(1, notification);
-            // Only the room subnet enters the VPN. The Go sockets use the
+            // Route the room and limited broadcast for LAN discovery. The Go sockets use the
             // physical network, including after switching between Wi-Fi and LTE.
             Builder builder = new Builder().setSession("Пиратская бухта")
                     .setConfigureIntent(open).setMtu(1280).addAddress(ip, 16)
-                    .addRoute(route, 16).addDisallowedApplication(getPackageName());
+                    .addRoute(route, 16).addRoute("255.255.255.255", 32)
+                    .addDisallowedApplication(getPackageName());
             if (android.os.Build.VERSION.SDK_INT >= 29) builder.setMetered(false);
             try (ParcelFileDescriptor adapter = builder.establish()) {
                 if (adapter == null) throw new IllegalStateException();

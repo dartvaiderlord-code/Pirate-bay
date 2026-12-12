@@ -64,6 +64,10 @@ func (p *udpPath) listen(port uint16) (conn.ReceiveFunc, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Absorb short bursts when a file transfer shares the socket with probes.
+	// Accept smaller buffers on systems with lower OS limits.
+	_ = c.SetReadBuffer(2 << 20)
+	_ = c.SetWriteBuffer(2 << 20)
 	if !p.socket.CompareAndSwap(nil, c) {
 		c.Close()
 		return nil, conn.ErrBindAlreadyOpen

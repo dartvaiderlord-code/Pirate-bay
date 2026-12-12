@@ -81,12 +81,21 @@ $env:PSModulePath="$PSHOME\Modules"
 Import-Module NetSecurity
 $name='PirateBayNetwork-Access-%[1]s'
 foreach ($id in @($name,'PirateBayNetwork-Echo-%[1]s')) {
-    Get-NetFirewallRule -Name $id -PolicyStore ActiveStore -ErrorAction SilentlyContinue | Remove-NetFirewallRule
+    $old = Get-NetFirewallRule -Name $id -PolicyStore ActiveStore -ErrorAction SilentlyContinue
+    if ($old) {
+        $old | Remove-NetFirewallRule -ErrorAction Stop
+        if (Get-NetFirewallRule -Name $id -PolicyStore ActiveStore -ErrorAction SilentlyContinue) {
+            throw 'Existing adapter rule still present'
+        }
+    }
 }
 `, ip)
 	if mode != "system" {
 		script += fmt.Sprintf(`New-NetFirewallRule -PolicyStore ActiveStore -Name $name -DisplayName 'PirateBay VPN peers' -Direction Inbound -Action Allow -InterfaceAlias 'PirateBay' -LocalAddress '%s' -RemoteAddress '%s' %s -Profile Any -EdgeTraversalPolicy Block | Out-Null`, ip, netip.PrefixFrom(ip, 16).Masked(), protocol)
 	}
+	// A final Get-NetFirewallRule for a missing legacy rule otherwise sets
+	// PowerShell's exit code to 1, even after successful removal.
+	script += "\nexit 0"
 	ctx, cancel := context.WithTimeout(context.Background(), 18*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, filepath.Join(dir, "WindowsPowerShell", "v1.0", "powershell.exe"), "-NoLogo", "-NonInteractive", "-NoProfile", "-Command", script)
