@@ -1,0 +1,9 @@
+/build/
+/dist/
+*.syso
+*.jks
+*.p12
+*.keystore
+.env
+.idea/
+.DS_Store
