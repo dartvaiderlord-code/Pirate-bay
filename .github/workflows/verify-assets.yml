@@ -2,6 +2,7 @@ name: Check release packages
 on:
   push:
     branches: ['distribution/v0.1.0-beta.1']
+    paths: ['*.apk', '*.zip', 'SHA256SUMS.txt', '.github/workflows/verify-assets.yml']
 permissions:
   contents: read
 jobs:

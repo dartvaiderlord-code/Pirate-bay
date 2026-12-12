@@ -1,0 +1,28 @@
+name: Check default STUN and MQTT services
+on:
+  push:
+    branches: ['distribution/v0.1.0-beta.1']
+    paths: ['checks/defaults_test.go', '.github/workflows/defaults.yml']
+permissions:
+  contents: read
+jobs:
+  connectivity:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          ref: 3fed6d73b5e8eff4e3378340c81cd72830e1ea68
+          path: source
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.26.x'
+          cache-dependency-path: source/go.sum
+      - run: |
+          cp checks/defaults_test.go source/internal/mesh/
+          cd source
+          go test -count=1 -run '^TestDefaultServices$' -v ./internal/mesh
