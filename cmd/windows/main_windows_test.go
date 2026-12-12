@@ -1,7 +1,7 @@
 package main
 
 import (
-	"golang.zx2c4.com/wireguard/tun/tuntest"
+	"encoding/binary"
 	"net/netip"
 	"os"
 	"testing"
@@ -61,7 +61,7 @@ func TestWindowsEcho(t *testing.T) {
 		}
 	}()
 	ping := func() bool {
-		if _, e := adapter.Write([][]byte{tuntest.Ping(ip, src)}, 0); e != nil {
+		if _, e := adapter.Write([][]byte{echoRequest(ip, src)}, 0); e != nil {
 			t.Fatal(e)
 		}
 		select {
@@ -83,4 +83,32 @@ func TestWindowsEcho(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("Windows replied after opt out: %t", ping())
+}
+
+// The in-memory TUN fixture exercises byte transport only. For the OS
+// construct an IPv4/ICMP packet with RFC 1071 checksums on both headers.
+func echoRequest(dst, src netip.Addr) []byte {
+	checksum := func(packet []byte) uint16 {
+		var sum uint32
+		for len(packet) > 1 {
+			sum += uint32(binary.BigEndian.Uint16(packet))
+			packet = packet[2:]
+		}
+		for sum > 65535 {
+			sum = (sum & 65535) + (sum >> 16)
+		}
+		return ^uint16(sum)
+	}
+	ip := make([]byte, 60)
+	ip[0], ip[3], ip[8], ip[9] = 0x45, 60, 64, 1
+	copy(ip[12:], src.AsSlice())
+	copy(ip[16:], dst.AsSlice())
+	binary.BigEndian.PutUint16(ip[10:], checksum(ip[:20]))
+	icmp := ip[20:]
+	icmp[0] = 8
+	icmp[5] = 42
+	icmp[7] = 1
+	copy(icmp[8:], []byte("PirateBay tunnel test"))
+	binary.BigEndian.PutUint16(icmp[2:], checksum(icmp))
+	return ip
 }
