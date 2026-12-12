@@ -70,7 +70,7 @@ func start(r *Room, s Settings, t tun.Device, platform string, tlsConfig *tls.Co
 		return nil, err
 	}
 	b := &udpBind{replies: make(chan stunReply, 32)}
-	wg := device.NewDevice(t, b, device.NewLogger(device.LogLevelSilent, ""))
+	wg := device.NewDevice(&hostTunnel{t, r.IP.As4()}, b, device.NewLogger(device.LogLevelSilent, ""))
 	conf := fmt.Sprintf("private_key=%x\nlisten_port=%d\n", r.priv, s.Port)
 	if wg.IpcSet(conf) != nil || wg.Up() != nil || b.socket.Load() == nil {
 		wg.Close()

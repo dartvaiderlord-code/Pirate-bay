@@ -281,3 +281,22 @@ func TestPortRestrictedNAT(t *testing.T) {
 		}
 	}
 }
+
+func TestNoForwarding(t *testing.T) {
+	channel := tuntest.NewChannelTUN()
+	defer channel.TUN().Close()
+	local := netip.MustParseAddr("10.181.1.5")
+	peer := netip.MustParseAddr("10.181.1.4")
+	adapter := hostTunnel{channel.TUN(), local.As4()}
+	// A datagram for a host behind this device must never reach the OS.
+	packet := tuntest.Ping(netip.MustParseAddr("192.168.1.20"), peer)
+	done := make(chan struct{})
+	go func() { defer close(done); adapter.Write([][]byte{packet}, 0) }()
+	select {
+	case <-done:
+	case <-channel.Inbound:
+		t.Fatal("forwarded a packet to a LAN host")
+	case <-time.After(time.Second):
+		t.Fatal("write blocked")
+	}
+}
