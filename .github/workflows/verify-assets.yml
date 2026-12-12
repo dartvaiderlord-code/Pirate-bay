@@ -1,0 +1,73 @@
+name: Check release packages
+on:
+  push:
+    branches: ['distribution/v0.1.0-beta.2']
+    paths: ['*.apk', '*.zip', 'SHA256SUMS.txt', '.github/workflows/verify-assets.yml']
+permissions:
+  contents: read
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          ref: b207136ea6499643a0888703716df017fb10c6b7
+          path: source
+          persist-credentials: false
+      - name: Check APK
+        run: |
+          sha256sum -c SHA256SUMS.txt
+          curl -fsSL --retry 3 https://github.com/dartvaiderlord-code/Pirate-bay/releases/download/v0.1.0-beta.1/PirateBay-Android.apk -o old.apk
+          echo "cf9a68feb5d00ae0a7ffa1623ed9050a698d58baebe1787fa382bfceb87d6751  old.apk" | sha256sum -c -
+          mkdir dist
+          cp PirateBay-Android.apk dist/
+          sudo chown "$USER" /dev/kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          profile: pixel_5
+          disable-animations: true
+          emulator-options: -no-snapshot -no-window -no-boot-anim -noaudio -gpu swiftshader_indirect -camera-back none
+          script: |
+            adb -e install -g old.apk
+            python3 source/scripts/android-smoke.py
+            adb -e shell dumpsys package net.piratebay.app | grep -F versionName=0.1.0-beta.2
+      - if: failure()
+        run: timeout 5 adb -e logcat -d -b crash || true
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Check ZIP
+        shell: bash
+        run: sha256sum -c SHA256SUMS.txt
+      - name: Launch Windows client and inspect accessible controls
+        shell: pwsh
+        run: |
+          Expand-Archive PirateBay-Windows-x64.zip -DestinationPath app
+          Add-Type -AssemblyName UIAutomationClient
+          Add-Type -AssemblyName UIAutomationTypes
+          $app = Start-Process -FilePath "$PWD/app/PirateBay.exe" -PassThru
+          $ready = $false
+          for ($i = 0; $i -lt 35; $i++) {
+            Start-Sleep -Seconds 1
+            $app.Refresh()
+            if ($app.HasExited) { throw "Client exited with code $($app.ExitCode)" }
+            if ($app.MainWindowHandle -eq 0) { continue }
+            $root = [System.Windows.Automation.AutomationElement]::FromHandle($app.MainWindowHandle)
+            $controls = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+            $names = @($controls | ForEach-Object { $_.Current.Name })
+            if ($names -contains 'Создать сеть') { $ready=$true; break }
+          }
+          $names | Select-Object -First 25
+          $app.CloseMainWindow()
+          if (-not $ready) {throw "Unable to find the Create button in the application window"}
