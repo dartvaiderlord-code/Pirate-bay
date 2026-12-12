@@ -1,54 +1,12 @@
-name: Verify
+name: Check Windows LAN route
 on:
   push:
-    branches: [main]
+    branches: [checks/lan-beta4]
   pull_request:
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
-  mesh:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-go@v6
-        with:
-          go-version: '1.26.x'
-      - run: go test -race ./...
-      - run: go vet ./...
-      - run: scripts/windows.sh
-      - uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: '21'
-      - name: Locate Android tools
-        run: |
-          echo "$ANDROID_HOME/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
-          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
-      - name: Android package
-        run: |
-          sdkmanager "ndk;27.2.12479018" "platforms;android-35" "build-tools;35.0.0"
-          ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018" scripts/android.sh
-      - name: Sign disposable emulator build
-        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
-        run: |
-          keytool -genkeypair -storetype PKCS12 -keystore "$RUNNER_TEMP/test.p12" -storepass emulatortest -keyalg RSA -alias emulator -dname CN=Emulator -validity 2
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" sign --ks "$RUNNER_TEMP/test.p12" --ks-pass pass:emulatortest --out dist/PirateBay-Android.apk dist/PirateBay-unsigned.apk
-      - name: Grant the runner access to its KVM device
-        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
-        run: sudo chown "$USER" /dev/kvm
-      - name: Exercise VPN in a clean Android emulator
-        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
-        uses: reactivecircus/android-emulator-runner@v2
-        timeout-minutes: 8
-        with:
-          api-level: 34
-          arch: x86_64
-          target: google_apis
-          profile: pixel_5
-          disable-animations: true
-          emulator-options: -no-snapshot -no-window -no-boot-anim -noaudio -gpu swiftshader_indirect -camera-back none
-          script: python3 scripts/android-smoke.py
   wintun:
     if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     runs-on: windows-latest

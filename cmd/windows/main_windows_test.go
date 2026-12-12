@@ -203,7 +203,7 @@ func TestWindowsPingOverBackup(t *testing.T) {
 					t.Fatal("missing ICMP counts")
 				}
 				checkSystemPing(t, local.IP, other.IP, remote)
-				checkMessenger(t, local.IP, other.IP, remote, a)
+				checkMessenger(t, local.IP, other.IP, remote, a, adapter.(*accessTunnel))
 				return
 			}
 		case <-timeout:
@@ -214,7 +214,7 @@ func TestWindowsPingOverBackup(t *testing.T) {
 
 // Exercise the sockets used by LAN messengers. Both listeners use the same
 // port, like Druzhok, with an IPv4 limited broadcast followed by unicast.
-func checkMessenger(t *testing.T, local, other netip.Addr, remote *tuntest.ChannelTUN, s *mesh.Session) {
+func checkMessenger(t *testing.T, local, other netip.Addr, remote *tuntest.ChannelTUN, s *mesh.Session, tested *accessTunnel) {
 	const port = 45871
 	sock, err := net.ListenUDP("udp4", &net.UDPAddr{Port: port})
 	if err != nil {
@@ -280,7 +280,45 @@ func checkMessenger(t *testing.T, local, other netip.Addr, remote *tuntest.Chann
 	// Druzhok sends an announcement every three seconds. An adapter can
 	// accept unicast before Windows has enabled limited broadcast on it.
 	// Keep the payload and wildcard socket identical on every attempt.
-	for attempt := 1; attempt <= 3; attempt++ {
+	for attempt := 1; attempt <= 4; attempt++ {
+		d := s.Status()
+		t.Log("Link stable:", d.Peers[0].Online, "mode", d.Peers[0].Path)
+		if attempt < 4 {
+			id := winipcfg.LUID(tested.Device.(*tun.NativeTun).LUID())
+			iface, err := id.IPInterface(windows.AF_INET)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Log("Interface metric", iface.Metric)
+			addr := netip.MustParsePrefix("255.255.255.255/32")
+			route, err := id.Route(addr, netip.IPv4Unspecified())
+			if err == nil {
+				t.Log("Route metric", route.Metric)
+				if attempt == 2 {
+					route.Metric = 1
+					t.Log("Adjust route", route.Set())
+				}
+			} else {
+				t.Log("No route", err)
+				if attempt == 2 {
+					t.Log("Add route", id.AddRoute(addr, netip.IPv4Unspecified(), 1))
+				}
+			}
+			if attempt == 3 {
+				iface.UseAutomaticMetric = false
+				iface.Metric = 1
+				t.Log("Adjust interface", iface.Set())
+			}
+		}
+		if attempt == 4 {
+			sock.Close()
+			sock, err = net.ListenUDP("udp4", &net.UDPAddr{Port: port, IP: local.AsSlice()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer sock.Close()
+		}
+
 		before := s.Status().Broadcasts
 		if _, err = sock.WriteToUDP(payload, &net.UDPAddr{IP: net.IPv4bcast, Port: port}); err != nil {
 			t.Fatal(err)

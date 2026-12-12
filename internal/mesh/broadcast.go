@@ -1,6 +1,7 @@
 package mesh
 
 import "sync/atomic"
+import "fmt"
 
 // WireGuard chooses a single peer per destination. Send a local UDP
 // announcement as a separate unicast to each confirmed room member. The
@@ -26,6 +27,9 @@ func (s *Session) updateTargets() {
 }
 
 func (b *broadcast) start(pkt []byte, local [4]byte) bool {
+	if len(pkt) >= 28 && pkt[9] == 17 && be.Uint16(pkt[22:]) == 45871 {
+		fmt.Println("Inbound on tun", len(pkt), "has local source", [4]byte(pkt[12:16]) == local, "dst", [4]byte(pkt[16:20]), "len", be.Uint16(pkt[24:]), "header", pkt[0])
+	}
 	if len(pkt) < 28 || len(pkt) > MTU || pkt[0] != 0x45 || pkt[9] != 17 ||
 		be.Uint16(pkt[6:])&0xbfff != 0 || int(be.Uint16(pkt[2:])) != len(pkt) ||
 		int(be.Uint16(pkt[24:])) != len(pkt)-20 || [4]byte(pkt[12:16]) != local {
