@@ -1,9 +1,11 @@
 package main
 
 import (
+	"golang.zx2c4.com/wireguard/tun/tuntest"
 	"net/netip"
 	"os"
 	"testing"
+	"time"
 
 	"golang.zx2c4.com/wireguard/tun"
 	"golang.zx2c4.com/wireguard/windows/tunnel/winipcfg"
@@ -20,7 +22,7 @@ func TestWindowsAdapter(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer adapter.Close()
-	id := winipcfg.LUID(adapter.(*tun.NativeTun).LUID())
+	id := winipcfg.LUID(adapter.(*echoTunnel).Device.(*tun.NativeTun).LUID())
 	row, err := id.IPAddress(ip)
 	if err != nil {
 		t.Fatal(err)
@@ -28,4 +30,57 @@ func TestWindowsAdapter(t *testing.T) {
 	if row.OnLinkPrefixLength != 16 {
 		t.Fatalf("unexpected prefix %d", row.OnLinkPrefixLength)
 	}
+}
+
+// Inject a real ICMP Echo request on Wintun. Only the Windows IP stack
+// may produce the reply. No application-level ICMP emulation is used.
+func TestWindowsEcho(t *testing.T) {
+	if os.Getenv("BAY_TEST_WINTUN") != "1" {
+		t.Skip("dedicated test host only")
+	}
+	ip := netip.MustParseAddr("10.213.87.42")
+	src := netip.MustParseAddr("10.213.141.5")
+	adapter, err := openTunnel(ip)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer adapter.Close()
+	rule := adapter.(*echoTunnel)
+	replies := make(chan bool, 4)
+	go func() {
+		data := make([]byte, 65536)
+		size := make([]int, 1)
+		for {
+			n, e := adapter.Read([][]byte{data}, size, 0)
+			if e != nil {
+				return
+			}
+			if n == 1 && size[0] >= 28 && data[9] == 1 && data[20] == 0 && netip.AddrFrom4([4]byte(data[12:16])) == ip && netip.AddrFrom4([4]byte(data[16:20])) == src {
+				replies <- true
+			}
+		}
+	}()
+	ping := func() bool {
+		if _, e := adapter.Write([][]byte{tuntest.Ping(ip, src)}, 0); e != nil {
+			t.Fatal(e)
+		}
+		select {
+		case <-replies:
+			return true
+		case <-time.After(time.Second):
+			return false
+		}
+	}
+	before := ping()
+	t.Logf("Windows replied before opting in: %t", before)
+	if err = rule.SetEcho(true); err != nil {
+		t.Fatal(err)
+	}
+	if !ping() && !ping() {
+		t.Fatal("no Windows ICMP reply after enabling scoped rule")
+	}
+	if err = rule.SetEcho(false); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("Windows replied after opt out: %t", ping())
 }

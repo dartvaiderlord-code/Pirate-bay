@@ -47,7 +47,7 @@ func openTunnel(ip netip.Addr) (tun.Device, error) {
 		t.Close()
 		return nil, fmt.Errorf("Не удалось назначить IP-адрес. %w", err)
 	}
-	return t, nil
+	return &echoTunnel{Device: t, ip: ip}, nil
 }
 func notify(s string) {
 	windows.MessageBox(0, windows.StringToUTF16Ptr(s), windows.StringToUTF16Ptr(title), windows.MB_OK|windows.MB_ICONERROR)
