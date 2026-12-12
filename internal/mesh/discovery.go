@@ -15,11 +15,12 @@ import (
 )
 
 type Settings struct {
-	Name   string `json:"name"`
-	Broker string `json:"broker"`
-	STUN   string `json:"stun"`
-	Manual string `json:"manual"`
-	Port   int    `json:"port"`
+	Transport string `json:"transport"`
+	Name      string `json:"name"`
+	Broker    string `json:"broker"`
+	STUN      string `json:"stun"`
+	Manual    string `json:"manual"`
+	Port      int    `json:"port"`
 }
 
 func validServer(s string) bool {
@@ -36,6 +37,11 @@ func validServer(s string) bool {
 	return true
 }
 func (s Settings) Validate() error {
+	switch s.Transport {
+	case "", "auto", "standard", "backup":
+	default:
+		return errors.New("Неизвестный режим UDP")
+	}
 	if CleanName(s.Name) == "" {
 		return errors.New("Введите имя устройства до 32 символов")
 	}
@@ -68,7 +74,7 @@ type discovery struct {
 	mapped     []netip.AddrPort
 }
 
-func (r *Room) discover(ctx context.Context, b *udpBind, s Settings) discovery {
+func (r *Room) discover(ctx context.Context, b *udpPath, s Settings) discovery {
 	var result discovery
 	c := b.socket.Load()
 	if c == nil {
@@ -84,6 +90,7 @@ func (r *Room) discover(ctx context.Context, b *udpBind, s Settings) discovery {
 		add(netip.MustParseAddrPort(s.Manual))
 	}
 	result.mapped = querySTUN(ctx, c, b.replies, strings.Fields(s.STUN))
+	slices.SortFunc(result.mapped, netip.AddrPort.Compare)
 	for _, addr := range result.mapped {
 		add(addr)
 	}

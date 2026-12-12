@@ -13,8 +13,9 @@ const createJoin = () => actionRow(button("create","Создать сеть","pl
 const address = ip => button("copy",esc(ip)+icon("copy"),null,"address",ip);
 const modal = $("#modal");
 let state, selected, lastHero, lastDetail, ticker, hideToast, previousFocus;
-let busy=false;
+let busy=false, testingIP="";
 const current = () => state.networks.find(n=>n.id===selected);
+const modeNames = {standard:"WireGuard",backup:"Резервный UDP"};
 const signalNames = {ready:"Доступен",connecting:"Подключение…",failed:"Нет связи",manual:"Ручной обмен"};
 
 async function call(op, args={}) {
@@ -49,7 +50,7 @@ function panel(title, body, op) {
     dialog.innerHTML=`<div class="panelTitle"><h2 id="title">${title}</h2>${square("close","Закрыть","close")}</div>
         ${op?`<form data-op="${op}">${body}</form>`:body}<p class="error" role="alert" hidden></p>`;
     dialog.scrollTop=0;
-    if (!android) (dialog.querySelector("input:not(:disabled),textarea:not(:disabled)")||dialog.querySelector("button")).focus({preventScroll:true});
+    if (!android) (dialog.querySelector("input:not(:disabled),textarea:not(:disabled),select:not(:disabled)")||dialog.querySelector("button")).focus({preventScroll:true});
 }
 function closePanel(){
     if(modal.hidden) return false;
@@ -65,7 +66,7 @@ modal.addEventListener("click",e=>{if(e.target===modal)closePanel()});
 document.addEventListener("keydown",e=>{
     if(e.key==="Escape")closePanel();
     if(e.key==="Tab"&&!modal.hidden){
-        const all=[...modal.querySelectorAll("input,textarea,button,summary")].filter(x=>!x.disabled&&x.offsetWidth);
+        const all=[...modal.querySelectorAll("input,textarea,select,button,summary")].filter(x=>!x.disabled&&x.offsetWidth);
         if(e.shiftKey&&document.activeElement===all[0]){e.preventDefault();all.at(-1).focus()}
         else if(!e.shiftKey&&document.activeElement===all.at(-1)){e.preventDefault();all[0].focus()}
     }
@@ -90,21 +91,30 @@ function profile(){
     ${button("settings","<span>Изменить</span>","edit","quiet")}</div>`;
 }
 function diagnostics(st){
-    const ext=st.external||[];
+    const ext=st.external||[], backup=st.backupExternal||[];
     const hints=[];
     if(st.warning) hints.push(esc(st.warning));
     if(st.signal==="failed") hints.push("Сервер знакомства не отвечает. Повторяем подключение. Можно обменяться адресами вручную.");
     if(st.signal==="manual") hints.push("Автопоиск выключен. Обменяйтесь адресами в разделе «Диагностика».");
-    if(st.resolved&&state.settings.stun&&!ext.length&&!state.settings.manual)
+    if(st.resolved&&state.settings.stun&&!ext.length&&!backup.length&&!state.settings.manual)
         hints.push("Нет ответа STUN. Доступны локальные адреса. Проверьте UDP и настройки серверов.");
-    if(ext.length>1) hints.push("STUN видит разные адреса или порты. При симметричном NAT прямой канал может не открыться.");
-    if(st.peers.some(p=>!p.online&&p.age>30)) hints.push("Нет ответа от части устройств. Проверьте доступ к UDP с обеих сторон. При строгом NAT может понадобиться проброс порта.");
+    if(ext.length>1||backup.length>1) hints.push("STUN видит разные адреса или порты. При симметричном NAT прямой канал может не открыться.");
+    if(st.peers.some(p=>p.legacy)) hints.push("Участник со старой версией. Обновите оба приложения для проверки канала и резервного UDP.");
+    if(st.peers.some(p=>!p.path&&!p.legacy)) hints.push("Нет общего режима UDP. Выберите «Авто» у обоих участников.");
+    if(st.peers.some(p=>!p.online&&p.path&&!p.legacy&&p.age>25)) hints.push("Нет ответа через туннель. Проверьте UDP, часы и настройки NAT у обоих участников. Попробуйте выбрать «Резервный UDP» с обеих сторон.");
     return hints;
+}
+function channel(p) {
+    if(p.legacy)return "Старая версия";
+    if(!p.path)return "Режимы не совпадают";
+    if(p.checking)return "Проверка…";
+    if(p.online)return `В сети · ${p.rtt} мс · ${modeNames[p.path]}`;
+    return (p.age>=20?"Нет ответа":"Подключение")+" · "+modeNames[p.path];
 }
 function participants(st){
     const total=st.peers.filter(p=>p.online).length+1;
     function row(p,me){
-        const status=me?"Это устройство":p.online?"В сети":p.age>30?"Нет связи":"Соединение…";
+        const status=me?"Это устройство":channel(p);
         return `<div class="peer"><div class="badge">${icon(p.os==="android"?"android":"windows")}</div>
             <div><strong>${esc(p.name)}</strong><small class="${me?"":p.online?"good":"warn"}">${status}</small></div>
             ${address(p.ip)}</div>`;
@@ -112,7 +122,7 @@ function participants(st){
     return `<div class="sectionTitle"><h2>Устройства <span>${total} / 32</span></h2>
         ${button("diagnostics","Диагностика","pulse","link")}</div>`+
         row({os:state.os,name:state.settings.name,ip:st.ip},true)+st.peers.map(p=>row(p,false)).join("")+
-        (!st.peers.length?`<p class="hint">Пригласите друзей по коду. Когда они подключатся, их IP появятся здесь.</p>`:"")+
+        (!st.peers.length?`<p class="hint">Пригласите друзей по коду. Здесь появятся их IP и задержка связи.</p>`:"")+
         diagnostics(st).map(h=>`<p class="hint warn">${h}</p>`).join("");
 }
 
@@ -142,7 +152,21 @@ function render(result){
     if(detail!==lastDetail){$("#detail").innerHTML=detail;lastDetail=detail}
     if(state.alert)toast(state.alert);
     if(!state.active&&$("#diagnostic"))closePanel();
-    if(st&&$("#diagnostic"))$("#diagnostic").innerHTML=info(st);
+    if(st&&$("#diagnostic")){
+        const html=info(st);
+        if($("#diagnostic").dataset.view!==html){
+            $("#diagnostic").innerHTML=html;
+            $("#diagnostic").dataset.view=html;
+        }
+    }
+    if(testingIP){
+        const p=st?.peers.find(item=>item.ip===testingIP);
+        if(!p)testingIP="";
+        else if(!p.checking){
+            testingIP="";
+            toast(p.online?`Ответ от ${p.name} · ${p.rtt} мс`:"Нет ответа через туннель");
+        }
+    }
 }
 const submit = label => `<button class="primary" type="submit">${label}${icon("arrow")}</button>`;
 function settings(){
@@ -150,21 +174,42 @@ function settings(){
     panel("Настройки",`${state.active?"<p>Чтобы изменить настройки, отключитесь от сети.</p>":""}
         <fieldset ${state.active?"disabled":""} style="padding:0;border:0;margin:0;min-width:0">
         <label>Имя устройства<input name="name" required maxlength="32" value="${esc(s.name)}"></label>
+        <label>Режим подключения<select name="transport">
+        <option value="auto">Авто · с резервным каналом</option>
+        <option value="standard" ${s.transport==="standard"?"selected":""}>Только WireGuard</option>
+        <option value="backup" ${s.transport==="backup"?"selected":""}>Только резервный UDP</option></select>
+        <small>В режиме «Авто» у каждого участника свой выбор канала. При потере ответа приложение попробует отдельный UDP-порт с дополнительным шифрованием. Для работы резерва обновите оба устройства.</small></label>
         <label>STUN-серверы<textarea name="stun" rows="3" spellcheck="false" placeholder="stun.example.org:3478">${esc(s.stun)}</textarea>
         <small>До четырёх серверов, каждый с новой строки. Оставьте поле пустым, чтобы отключить STUN.</small></label>
         <label>Сервер знакомства · MQTT с TLS<input name="broker" value="${esc(s.broker)}" placeholder="broker.emqx.io:8883" spellcheck="false">
         <small>У всех участников должен быть один сервер. Пустое поле включает ручной обмен адресами.</small></label>
         <details ${s.port||s.manual?"open":""}><summary>UDP-порт и внешний адрес</summary>
-        <label>Локальный UDP-порт<input type="number" name="port" min="0" max="65535" value="${s.port}" inputmode="numeric"><small>0 — выбрать свободный порт.</small></label>
+        <label>Локальный UDP-порт<input type="number" name="port" min="0" max="65535" value="${s.port}" inputmode="numeric"><small>0 — свободный порт. В режиме «Авто» резервный порт выбирается отдельно.</small></label>
         <label>Внешний IPv4 и порт<input name="manual" value="${esc(s.manual)}" placeholder="203.0.113.5:52100">
         <small>Дополнительный адрес для подключения, если вы настроили проброс UDP-порта на роутере.</small></label></details>
         ${state.active?"":actionRow(button("defaults","По умолчанию"),submit("Сохранить"))}</fieldset>`,"save");
 }
 function info(st){
     const line=(k,v)=>`<div class="row"><small>${k}</small><strong>${esc(v)}</strong></div>`;
-    const external=st.external?.join(", ")||(state.settings.stun?(st.resolved?"Нет ответа":"Запрос…"):"Выключен");
+    const mapping=items=>items?.join(", ")||(state.settings.stun?(st.resolved?"Нет ответа":"Запрос…"):"Выключен");
+    const ping=st.echo?`<div class="box echo">
+        <strong>Входящий ping в Windows</strong>
+        <p>Если задержка видна, но команда ping не получает ответ, разрешите ICMP на компьютере, который проверяете. Правило действует для этой подсети на адаптере PirateBay до отключения.</p>
+        ${st.echo==="busy"?'<small>Применяем правило…</small>':
+          st.echo==="on"?button("echoOff","Убрать разрешение",null,"secondary wide"):
+          button("echoOn","Разрешить входящий ping","shield","secondary wide")}
+        ${st.echoError?`<small class="warn">${esc(st.echoError)}</small>`:""}
+        </div>`:"";
+    const peers=st.peers.map(p=>`<div class="row probe">
+        <div><b>${esc(p.name)}</b><small class="${p.online?"good":"warn"}">${channel(p)}</small>
+        ${p.lastReply>=0?`<small>Ответ ${p.lastReply} с назад</small>`:""}</div>
+        ${p.legacy||!p.path?"":button("check","Проверить","pulse","link",p.ip)}
+        </div>`).join("");
     const bytes=n=>n>1048576?(n/1048576).toFixed(1)+" МБ":(n/1024).toFixed(1)+" КБ";
-    return line("Сервер знакомства",signalNames[st.signal])+line("Локальный порт",st.port+" UDP")+line("Внешний адрес STUN",external)+
+    return (peers?"<p>Задержка измеряется внутри зашифрованного туннеля независимо от системного ping.</p>"+peers:"")+ping+
+        "<h3>Подключение</h3>"+line("Сервер знакомства",signalNames[st.signal])+
+        (st.port?line("WireGuard · порт",st.port+" UDP")+line("Адрес STUN",mapping(st.external)):"")+
+        (st.backupPort?line("Резервный порт",st.backupPort+" UDP")+line("Резервный STUN",mapping(st.backupExternal)):"")+
         (state.settings.manual?line("Указан вручную",state.settings.manual):"")+
         line("Получено / отправлено",["rx","tx"].map(k=>bytes(st.peers.reduce((n,p)=>n+p[k],0))).join(" / "))+
         diagnostics(st).map(h=>`<p class="hint warn">${h}</p>`).join("");
@@ -177,7 +222,7 @@ async function action(op,id){
     case "defaults":{
         const f=$("#modal form").elements;
         f.stun.value="stun.cloudflare.com:3478\nstun.l.google.com:19302";
-        f.broker.value="broker.emqx.io:8883";f.port.value=0;f.manual.value="";return;
+        f.transport.value="auto";f.broker.value="broker.emqx.io:8883";f.port.value=0;f.manual.value="";return;
     }
     case "create":
     case "join":{
@@ -214,6 +259,13 @@ async function action(op,id){
     case "copy":return copy(id);
     case "connect":render(await call("connect",{id:selected}));return;
     case "stop":render(await call("stop"));return;
+    case "check":{
+        const result=await call("check",{id});
+        testingIP=id;
+        render(result);
+        return;
+    }
+    case "echoOn":case "echoOff":render(await call(op));return;
     case "diagnostics":
         return panel("Диагностика",`<div id="diagnostic">${info(state.status)}</div>
         <h3>Ручной обмен</h3><p>Если сервер недоступен, войдите по одному коду, затем обменяйтесь адресами с каждым участником в обе стороны. Адрес действует 5 минут.</p>
@@ -226,8 +278,8 @@ async function action(op,id){
         <p>Разрешите VPN и пригласите друзей. Один код подходит для всей команды. Он даёт доступ к открытым сетевым службам устройств.</p>
         <h3>2. Войдите по коду</h3><p>На других устройствах используйте этот код и одинаковый сервер знакомства. Участники видят адреса друг друга. STUN определяет внешний IP и порт, а сервер MQTT передаёт зашифрованные объявления.</p>
         <h3>3. Подключайтесь по IP</h3><p>Нажмите на IP устройства со статусом «В сети» и вставьте его в игру или приложение. Автопоиск по широковещательным пакетам не поддерживается.</p>
-        <div class="box">Некоторые роутеры и операторы блокируют прямое соединение. Откройте диагностику для проверки. Интернет-трафик остаётся вне VPN.</div>
-        <p class="hint">Пиратская бухта · 0.1.0 beta 1</p>`);
+        <div class="box">Используйте «Диагностику» для проверки задержки или разрешения входящего ping на Windows. Некоторые роутеры и операторы блокируют прямое соединение. Интернет-трафик остаётся вне VPN.</div>
+        <p class="hint">Пиратская бухта · 0.1.0 beta 2</p>`);
     }
 }
 async function run(fn){

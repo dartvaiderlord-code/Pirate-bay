@@ -13,7 +13,7 @@ unzip -p "$WINTUN_ZIP" wintun/LICENSE.txt > "$out/Wintun-LICENSE.txt"
 cp ui/OFL.txt "$out/"
 if [[ -f NOTICE.txt ]]; then cp NOTICE.txt "$out/"; fi
 go run github.com/tc-hib/go-winres@v0.3.3 simply --arch amd64 --manifest gui --admin \
-  --file-version 0.1.0.1 --product-version 0.1.0.1 --product-name 'Пиратская бухта' \
+  --file-version 0.1.0.2 --product-version 0.1.0.2 --product-name 'Пиратская бухта' \
   --file-description 'Пиратская бухта' --icon ui/icon.png --out cmd/windows/rsrc
 GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -H windowsgui" \
   -o "$out/PirateBay.exe" ./cmd/windows

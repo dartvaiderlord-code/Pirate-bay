@@ -4,11 +4,11 @@
 body,h1,h2,h3,p{margin:0}
 body{min-height:100vh;background:radial-gradient(ellipse at 60% 0,#102032,transparent 70%);overflow-wrap:anywhere}
 .symbols,[hidden]{display:none!important}
-button,input,textarea{font:inherit;color:inherit;border:0}
+button,input,textarea,select{font:inherit;color:inherit;border:0}
 button{background:none;display:inline-flex;align-items:center;justify-content:center;gap:9px;border-radius:14px;font-weight:750;padding:0 17px;min-height:45px;cursor:pointer;transition:background .22s,transform .2s,color .2s,box-shadow .25s;flex-shrink:0}
 button:disabled{opacity:.48;cursor:default}
 button:active:not(:disabled){transform:scale(.965)}
-button:focus-visible,input:focus,textarea:focus,summary:focus-visible{outline:2px solid var(--mint);outline-offset:2px}
+button:focus-visible,input:focus,textarea:focus,select:focus,summary:focus-visible{outline:2px solid var(--mint);outline-offset:2px}
 button.primary{background:var(--mint);color:#09242a;box-shadow:0 4px 20px #4ae8ca13}
 button.secondary,.square{background:#1d3043;border:1px solid #ffffff13}
 .square{width:44px;min-height:44px;padding:0}
@@ -96,7 +96,7 @@ body.locked{overflow:hidden}
 .panelTitle button{min-height:38px;width:38px;border-radius:12px}
 label{display:block;font-size:14px;font-weight:700;margin-top:18px}
 label small,form small{margin-top:7px;font-weight:500;line-height:1.5}
-input,textarea,.code{display:block;width:100%;padding:13px 14px;border:1px solid #34475d;background:#0b1726;border-radius:14px;margin:8px 0 0;font-size:16px;font-weight:600;resize:vertical}
+input,textarea,select,.code{display:block;width:100%;padding:13px 14px;border:1px solid #34475d;background:#0b1726;border-radius:14px;margin:8px 0 0;font-size:16px;font-weight:600;resize:vertical}
 input::placeholder,textarea::placeholder{color:#8295ab;font-size:14px}
 .code{padding:19px;user-select:all;text-align:center;font:700 17px/1.75 monospace;overflow-wrap:anywhere;margin:16px 0}
 #modal p{font-size:14px}
@@ -171,3 +171,12 @@ summary{cursor:pointer;font-weight:750}
 @media(prefers-reduced-motion:reduce){
  *,*:before,*:after{transition:none!important;animation:none!important}
 }
+select{cursor:pointer;min-width:0}
+#diagnostic .probe{font-size:14px;gap:6px}
+#diagnostic .probe .link{flex:none;padding:0 2px}
+#diagnostic small{font-weight:600}
+#diagnostic .probe small{margin-top:3px;font-size:12px}
+#diagnostic .echo p{margin-top:6px;font-size:13px}
+#diagnostic .echo button{font-size:14px;white-space:normal;padding:8px}
+#modal fieldset label:first-child{margin-top:6px}
+@media(max-width:360px){#diagnostic .probe .ic{display:none}#diagnostic .probe .link{font-size:12px}}

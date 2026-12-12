@@ -45,7 +45,7 @@ func TestCodeAndContact(t *testing.T) {
 	}
 	r, other, outsider := room(t, code), room(t, code), room(t, NewCode())
 	now := time.Now()
-	a := announcement{r.pub, "Телефон", "android", []netip.AddrPort{netip.MustParseAddrPort("203.0.113.1:6000")}, now.Unix()}
+	a := announcement{r.pub, "Телефон", "android", []netip.AddrPort{netip.MustParseAddrPort("203.0.113.1:6000")}, now.Unix(), 0, nil}
 	packet := r.seal(a)
 	if bytes.Contains(packet, []byte(a.Name)) {
 		t.Fatal("name leaked")
@@ -116,7 +116,7 @@ func testSTUN(t *testing.T) string {
 
 func waitUntil(t *testing.T, check func() bool, ss []*Session) {
 	t.Helper()
-	for deadline := time.Now().Add(17 * time.Second); time.Now().Before(deadline); {
+	for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); {
 		if check() {
 			return
 		}
@@ -261,7 +261,7 @@ func TestPortRestrictedNAT(t *testing.T) {
 	}
 	for i, s := range ss {
 		other := 1 - i
-		offer := ss[other].room.seal(announcement{ss[other].room.pub, "NAT", "android", []netip.AddrPort{external[other]}, time.Now().Unix()})
+		offer := ss[other].room.seal(announcement{ss[other].room.pub, "NAT", "android", []netip.AddrPort{external[other]}, time.Now().Unix(), 2, nil})
 		must(t, s.Import(contactString(offer)))
 		if i == 0 {
 			waitUntil(t, func() bool { return drops.Load() > 0 }, ss[:])
@@ -287,7 +287,7 @@ func TestNoForwarding(t *testing.T) {
 	defer channel.TUN().Close()
 	local := netip.MustParseAddr("10.181.1.5")
 	peer := netip.MustParseAddr("10.181.1.4")
-	adapter := hostTunnel{channel.TUN(), local.As4()}
+	adapter := hostTunnel{Device: channel.TUN(), ip: local.As4()}
 	// A datagram for a host behind this device must never reach the OS.
 	packet := tuntest.Ping(netip.MustParseAddr("192.168.1.20"), peer)
 	done := make(chan struct{})

@@ -13,6 +13,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"golang.org/x/crypto/chacha20poly1305"
 	"net/netip"
 	"strings"
 	"time"
@@ -82,6 +83,7 @@ type Room struct {
 	topic   string
 	hashKey []byte
 	cipher  cipher.AEAD
+	outer   cipher.AEAD
 	IP      netip.Addr
 	Prefix  netip.Prefix
 }
@@ -114,8 +116,12 @@ func NewRoom(code string, seed []byte) (*Room, error) {
 	if err != nil {
 		return nil, err
 	}
+	outer, err := chacha20poly1305.NewX(derive(secret, "backup-udp-v1"))
+	if err != nil {
+		return nil, err
+	}
 	subnet := derive(secret, "subnet")
-	room := &Room{priv: key.Bytes(), pub: hex.EncodeToString(key.PublicKey().Bytes()),
+	room := &Room{outer: outer, priv: key.Bytes(), pub: hex.EncodeToString(key.PublicKey().Bytes()),
 		topic: "pb/v1/" + hex.EncodeToString(derive(secret, "topic")[:20]), cipher: aead, hashKey: derive(secret, "address"),
 		Prefix: netip.PrefixFrom(netip.AddrFrom4([4]byte{10, 128 + subnet[0]%112, 0, 0}), 16)}
 	room.IP = room.address(room.pub)
@@ -129,11 +135,13 @@ func (r *Room) address(pub string) netip.Addr {
 }
 
 type announcement struct {
-	Key   string           `json:"k"`
-	Name  string           `json:"n"`
-	OS    string           `json:"o"`
-	Addrs []netip.AddrPort `json:"a"`
-	Time  int64            `json:"t"`
+	Key     string           `json:"k"`
+	Name    string           `json:"n"`
+	OS      string           `json:"o"`
+	Addrs   []netip.AddrPort `json:"a"`
+	Time    int64            `json:"t"`
+	Version int              `json:"v,omitempty"`
+	Backup  []netip.AddrPort `json:"b,omitempty"`
 }
 
 func (r *Room) seal(a announcement) []byte {
@@ -161,10 +169,10 @@ func (r *Room) open(msg []byte, now time.Time) (announcement, error) {
 	if _, err = priv.ECDH(pub); err != nil {
 		return a, errContact
 	}
-	if len(a.Addrs) == 0 || len(a.Addrs) > 8 || CleanName(a.Name) == "" || (a.OS != "android" && a.OS != "windows") {
+	if len(a.Addrs)+len(a.Backup) == 0 || len(a.Addrs) > 8 || len(a.Backup) > 8 || CleanName(a.Name) == "" || (a.OS != "android" && a.OS != "windows") {
 		return a, errContact
 	}
-	for _, ep := range a.Addrs {
+	for _, ep := range append(a.Addrs[:len(a.Addrs):len(a.Addrs)], a.Backup...) {
 		if !r.valid(ep) {
 			return a, errContact
 		}

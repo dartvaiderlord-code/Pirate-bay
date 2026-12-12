@@ -255,6 +255,14 @@ func (a *App) handle(req request, res *response) error {
 		res.Value = room.IP.String()
 		res.Route = room.Prefix.Addr().String()
 		return nil
+	case "check", "echoOn", "echoOff":
+		if a.session == nil {
+			return errors.New("Сначала подключитесь к сети")
+		}
+		if req.Op == "check" {
+			return a.session.Check(req.ID)
+		}
+		return a.session.SetEcho(req.Op == "echoOn")
 	case "contact", "import":
 		if a.session == nil {
 			return errors.New("Сначала подключитесь к сети")
