@@ -4,12 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
-	"os/exec"
-	"path/filepath"
-
 	"net"
 	"net/netip"
 	"os"
+	"os/exec"
+	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -148,7 +148,8 @@ func TestWindowsPingOverBackup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a, err := mesh.Start(local, mesh.Settings{Name: "Windows"}, adapter)
+	observed := &discoveryObserver{accessTunnel: adapter.(*accessTunnel)}
+	a, err := mesh.Start(local, mesh.Settings{Name: "Windows"}, observed)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -203,7 +204,7 @@ func TestWindowsPingOverBackup(t *testing.T) {
 					t.Fatal("missing ICMP counts")
 				}
 				checkSystemPing(t, local.IP, other.IP, remote)
-				checkMessenger(t, local.IP, other.IP, remote, a)
+				checkMessenger(t, local.IP, other.IP, remote, observed)
 				return
 			}
 		case <-timeout:
@@ -212,9 +213,27 @@ func TestWindowsPingOverBackup(t *testing.T) {
 	}
 }
 
+// Distinguish a Windows route choice from a dropped packet inside the
+// tunnel. Observe before the application examines or rewrites the datagram.
+type discoveryObserver struct {
+	*accessTunnel
+	seen atomic.Int32
+}
+
+func (o *discoveryObserver) Read(bufs [][]byte, sizes []int, offset int) (int, error) {
+	n, err := o.Device.Read(bufs, sizes, offset)
+	for i := 0; i < n; i++ {
+		p := bufs[i][offset : offset+sizes[i]]
+		if len(p) >= 28 && p[0] == 0x45 && p[9] == 17 && binary.BigEndian.Uint32(p[16:20]) == 0xffffffff && binary.BigEndian.Uint16(p[22:]) == 45871 {
+			o.seen.Add(1)
+		}
+	}
+	return n, err
+}
+
 // Exercise the sockets used by LAN messengers. Both listeners use the same
 // port, like Druzhok, with an IPv4 limited broadcast followed by unicast.
-func checkMessenger(t *testing.T, local, other netip.Addr, remote *tuntest.ChannelTUN, s *mesh.Session) {
+func checkMessenger(t *testing.T, local, other netip.Addr, remote *tuntest.ChannelTUN, observed *discoveryObserver) {
 	const port = 45871
 	sock, err := net.ListenUDP("udp4", &net.UDPAddr{Port: port})
 	if err != nil {
@@ -277,23 +296,57 @@ func checkMessenger(t *testing.T, local, other netip.Addr, remote *tuntest.Chann
 	}
 	t.Log("Windows accepted incoming TCP on 45871 by default")
 	listener.Close()
-	// Druzhok sends an announcement every three seconds. An adapter can
-	// accept unicast before Windows has enabled limited broadcast on it.
-	// Keep the payload and wildcard socket identical on every attempt.
-	for attempt := 1; attempt <= 3; attempt++ {
-		before := s.Status().Broadcasts
-		if _, err = sock.WriteToUDP(payload, &net.UDPAddr{IP: net.IPv4bcast, Port: port}); err != nil {
+	announced := func(c *net.UDPConn) bool {
+		if _, err := c.WriteToUDP(payload, &net.UDPAddr{IP: net.IPv4bcast, Port: port}); err != nil {
 			t.Fatal(err)
 		}
-		if wait(3*time.Second, func(p []byte) bool {
-			return len(p) == 28+len(payload) && p[9] == 17 && be.Uint16(p[22:]) == port && netip.AddrFrom4([4]byte(p[16:])) == other && bytes.Equal(p[28:], payload)
-		}) {
-			t.Logf("Unbound Windows broadcast on 45871 reached the remote peer on attempt %d", attempt)
-			return
-		}
-		t.Logf("No UDP 45871 announcement on attempt %d, all virtual broadcast copies %d -> %d", attempt, before, s.Status().Broadcasts)
+		return wait(3*time.Second, func(p []byte) bool {
+			return len(p) == 28+len(payload) && p[9] == 17 && be.Uint16(p[20:]) == port && be.Uint16(p[22:]) == port &&
+				netip.AddrFrom4([4]byte(p[12:16])) == local && netip.AddrFrom4([4]byte(p[16:20])) == other && bytes.Equal(p[28:], payload)
+		})
 	}
-	t.Fatal("No Windows UDP discovery announcement reached the remote peer")
+	// Check wildcard behavior as used by Druzhok. If Windows puts even
+	// one such packet on Wintun, failure to forward it is a regression.
+	for attempt := 1; attempt <= 3; attempt++ {
+		if announced(sock) {
+			t.Logf("Wildcard broadcast delivered on attempt %d", attempt)
+			break
+		}
+		if observed.seen.Load() != 0 {
+			t.Fatal("wildcard broadcast reached Wintun but was lost in transit")
+		}
+	}
+	if err := sock.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if observed.seen.Load() == 0 {
+		t.Log("Windows did not route this wildcard broadcast to Wintun. Checking a fresh socket before receiving unicast.")
+		fresh, err := net.ListenUDP("udp4", &net.UDPAddr{Port: port})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ok := announced(fresh)
+		fresh.Close()
+		if ok {
+			t.Log("Fresh wildcard socket delivered a broadcast")
+		} else if observed.seen.Load() > 0 {
+			t.Fatal("fresh wildcard broadcast reached Wintun but was lost in transit")
+		} else {
+			t.Log("Windows chose a different interface for wildcard discovery")
+		}
+	}
+	// Require an actual limited broadcast on the virtual interface
+	// on every host, regardless of how the OS chose its default NIC.
+	scoped, err := net.ListenUDP("udp4", &net.UDPAddr{IP: local.AsSlice(), Port: port})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer scoped.Close()
+	before := observed.seen.Load()
+	if !announced(scoped) || observed.seen.Load() <= before {
+		t.Fatal("UDP 45871 broadcast from virtual IP not delivered")
+	}
+	t.Log("Windows broadcast from the virtual interface reached the remote peer")
 }
 
 func testSum(packet []byte) uint16 {
