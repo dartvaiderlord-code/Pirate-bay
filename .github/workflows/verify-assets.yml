@@ -14,7 +14,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v6
         with:
-          ref: 3fed6d73b5e8eff4e3378340c81cd72830e1ea68
+          ref: 3007170448ad953a692ebf4ec4a0c501dfafa269
           path: source
           persist-credentials: false
       - name: Check APK
@@ -33,7 +33,7 @@ jobs:
           emulator-options: -no-snapshot -no-window -no-boot-anim -noaudio -gpu swiftshader_indirect -camera-back none
           script: python3 source/scripts/android-smoke.py
       - if: failure()
-        run: adb -e logcat -d -b crash || true
+        run: timeout 5 adb -e logcat -d -b crash || true
   windows:
     runs-on: windows-latest
     timeout-minutes: 4
