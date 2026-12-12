@@ -1,0 +1,46 @@
+name: Verify
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  mesh:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.x'
+      - run: go test -race ./...
+      - run: go vet ./...
+      - run: scripts/windows.sh
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Android package
+        run: |
+          sdkmanager "ndk;27.2.12479018" "platforms;android-35" "build-tools;35.0.0"
+          ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018" scripts/android.sh
+  wintun:
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.x'
+      - name: Check Windows adapter
+        shell: pwsh
+        run: |
+          Invoke-WebRequest https://www.wintun.net/builds/wintun-0.14.1.zip -OutFile wintun.zip
+          if ((Get-FileHash wintun.zip).Hash -ne '07c256185d6ee3652e09fa55c0b673e2624b565e02c4b9091c79ca7d2f24ef51') { throw 'Invalid checksum' }
+          Expand-Archive wintun.zip -DestinationPath .
+          Copy-Item wintun/bin/amd64/wintun.dll .
+          go test -c -o adapter.test.exe ./cmd/windows
+          if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
+          $env:BAY_TEST_WINTUN = '1'
+          ./adapter.test.exe -test.v
